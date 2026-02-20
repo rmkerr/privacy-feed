@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Privacy Feed Monitor</title>
+  <link rel="stylesheet" href="{{ request.url_for('static', path='style.css') }}" />
+</head>
+<body>
+  <header>
+    <h1>Privacy Feed Monitor</h1>
+    <nav>
+      <a href="{{ request.url_for('inbox_page') }}">Inbox</a>
+      <a href="{{ request.url_for('sources_page') }}">Sources</a>
+      <a href="{{ request.url_for('exports_page') }}">Exports</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

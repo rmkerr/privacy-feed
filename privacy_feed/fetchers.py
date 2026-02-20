@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Iterable
+from urllib.parse import urljoin, urlparse
+from urllib.robotparser import RobotFileParser
+
+import feedparser
+import requests
+from bs4 import BeautifulSoup
+
+from .config import Settings
+from .models import CandidateItem, SourceConfig
+
+
+BLOCKING_SIGNATURES = [
+    "request rejected",
+    "access denied",
+    "forbidden",
+    "automated requests",
+    "bot detection",
+]
+ROBOTS_FETCH_TIMEOUT_SECONDS = 10
+
+
+class FetchError(RuntimeError):
+    pass
+
+
+class BlockedSourceError(FetchError):
+    pass
+
+
+@dataclass(slots=True)
+class FetchedFeedEntry:
+    title: str
+    url: str
+    excerpt: str | None
+    published_at: str | None
+    external_id: str | None
+    lang_hint: str | None
+
+
+
+def parse_feed_content(feed_content: str, default_lang: str | None = None) -> list[FetchedFeedEntry]:
+    parsed = feedparser.parse(feed_content)
+    entries: list[FetchedFeedEntry] = []
+    for entry in parsed.entries:
+        link = entry.get("link")
+        title = entry.get("title")
+        if not link or not title:
+            continue
+        published = entry.get("published") or entry.get("updated")
+        excerpt = entry.get("summary") or entry.get("description")
+        external_id = entry.get("id") or link
+        lang = entry.get("language") or parsed.feed.get("language") or default_lang
+        entries.append(
+            FetchedFeedEntry(
+                title=title,
+                url=link,
+                excerpt=excerpt,
+                published_at=published,
+                external_id=external_id,
+                lang_hint=lang,
+            )
+        )
+    return entries
+
+
+class HTTPFetcher:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._session = requests.Session()
+        self._robots_cache: dict[str, RobotFileParser] = {}
+        self._last_request_by_domain: dict[str, float] = defaultdict(float)
+
+    def _domain(self, url: str) -> str:
+        return urlparse(url).netloc.lower()
+
+    def _respect_robots(self, source: SourceConfig) -> bool:
+        if source.respect_robots is not None:
+            return source.respect_robots
+        return self.settings.respect_robots_default
+
+    def _can_fetch(self, url: str, source: SourceConfig) -> bool:
+        if not self._respect_robots(source):
+            return True
+
+        parsed = urlparse(url)
+        domain = parsed.netloc.lower()
+        robots_url = f"{parsed.scheme or 'https'}://{domain}/robots.txt"
+        parser = self._robots_cache.get(domain)
+        if not parser:
+            parser = RobotFileParser()
+            parser.set_url(robots_url)
+            try:
+                # RobotFileParser.read() uses urllib with no timeout, which can hang.
+                headers = {"User-Agent": self.settings.user_agent, "Accept": "text/plain,*/*"}
+                response = self._session.get(robots_url, headers=headers, timeout=ROBOTS_FETCH_TIMEOUT_SECONDS)
+                if response.status_code >= 400:
+                    return True
+                parser.parse(response.text.splitlines())
+            except Exception:
+                return True
+            self._robots_cache[domain] = parser
+        return parser.can_fetch(self.settings.user_agent, url)
+
+    def _wait_for_rate_limit(self, url: str) -> None:
+        domain = self._domain(url)
+        elapsed = time.time() - self._last_request_by_domain[domain]
+        wait_for = self.settings.rate_limit_per_domain_seconds - elapsed
+        if wait_for > 0:
+            time.sleep(wait_for)
+        self._last_request_by_domain[domain] = time.time()
+
+    def fetch_text(self, source: SourceConfig, url: str, timeout_seconds: int = 25) -> str:
+        if not self._can_fetch(url, source):
+            raise BlockedSourceError(f"robots disallow fetching {url}")
+
+        self._wait_for_rate_limit(url)
+        headers = {"User-Agent": self.settings.user_agent, "Accept": "text/html,application/xml,text/xml,*/*"}
+        response = self._session.get(url, headers=headers, timeout=timeout_seconds)
+
+        lowered = response.text.lower()
+        if response.status_code in {403, 429} or any(sig in lowered for sig in BLOCKING_SIGNATURES):
+            raise BlockedSourceError(f"blocked by source status={response.status_code} url={url}")
+        if response.status_code >= 400:
+            raise FetchError(f"failed to fetch {url} status={response.status_code}")
+
+        return response.text
+
+    def fetch_feed_candidates(self, source: SourceConfig) -> list[CandidateItem]:
+        candidates: list[CandidateItem] = []
+        for url in source.urls:
+            content = self.fetch_text(source, url)
+            entries = parse_feed_content(content, default_lang=source.language_hint)
+            for entry in entries:
+                candidates.append(
+                    CandidateItem(
+                        source_id=source.id,
+                        title=entry.title,
+                        url=entry.url,
+                        excerpt=entry.excerpt,
+                        published_at=entry.published_at,
+                        external_id=entry.external_id,
+                        lang_hint=entry.lang_hint,
+                    )
+                )
+        return candidates
+
+    def fetch_html_documents(self, source: SourceConfig) -> dict[str, str]:
+        docs = {}
+        for url in source.urls:
+            docs[url] = self.fetch_text(source, url)
+        return docs
+
+    def fetch_article_body(self, source: SourceConfig, url: str) -> str | None:
+        try:
+            html = self.fetch_text(source, url)
+        except FetchError:
+            return None
+
+        soup = BeautifulSoup(html, "html.parser")
+        # Prefer semantically rich containers where available.
+        for selector in ["article", "main", ".content", ".entry-content", ".post-content"]:
+            node = soup.select_one(selector)
+            if node:
+                text = " ".join(piece.strip() for piece in node.get_text(" ").split())
+                if len(text) > 80:
+                    return text[:6000]
+
+        paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
+        body = " ".join(part for part in paragraphs if part)
+        return body[:6000] if body else None
+
+
+
+def extract_absolute_url(base_url: str, url: str) -> str:
+    return urljoin(base_url, url)

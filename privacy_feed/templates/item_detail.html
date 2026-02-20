@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<section>
+  <h2>{{ item.title }}</h2>
+  <p><strong>Source:</strong> {{ item.source_id }} | <strong>Status:</strong> {{ item.status }}</p>
+  <p><a href="{{ item.canonical_url }}" target="_blank" rel="noreferrer">Open original</a></p>
+
+  <form method="post">
+    <input type="hidden" name="action" value="update" />
+    <label>Status
+      <select name="status">
+        {% for status in statuses %}
+        <option value="{{ status }}" {% if item.status == status %}selected{% endif %}>{{ status }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Tags (comma separated)
+      <input type="text" name="tags" value="{{ tags|join(', ') }}" />
+    </label>
+    <button type="submit">Save</button>
+  </form>
+
+  <h3>Excerpt</h3>
+  <p>{{ item.excerpt or '' }}</p>
+  {% if item.excerpt_en %}
+  <h3>Translated Excerpt (EN)</h3>
+  <p>{{ item.excerpt_en }}</p>
+  {% endif %}
+
+  <h3>Body Text</h3>
+  <pre class="body-text">{{ item.body_text or '' }}</pre>
+
+  <h3>Notes</h3>
+  <form method="post">
+    <input type="hidden" name="action" value="note" />
+    <textarea name="note" rows="4" placeholder="Add note"></textarea>
+    <button type="submit">Add note</button>
+  </form>
+
+  <ul>
+    {% for note in notes %}
+    <li><strong>{{ note.created_at[:19] }}:</strong> {{ note.note }}</li>
+    {% else %}
+    <li>No notes yet.</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

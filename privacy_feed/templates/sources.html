@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block content %}
+<section>
+  <h2>Source Health</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Source</th>
+        <th>Health</th>
+        <th>Last Success</th>
+        <th>Last Failure</th>
+        <th>Last Error</th>
+        <th>Block Count</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for source in sources %}
+      <tr>
+        <td>{{ source.name }} ({{ source.id }})</td>
+        <td>{{ source.health }}</td>
+        <td>{{ (source.last_success_at or '')[:19] }}</td>
+        <td>{{ (source.last_failure_at or '')[:19] }}</td>
+        <td>{{ source.last_error or '' }}</td>
+        <td>{{ source.block_count }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6">No sources.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Recent Runs</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>Started</th>
+        <th>Finished</th>
+        <th>Status</th>
+        <th>New</th>
+        <th>Dupes</th>
+        <th>Errors</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for run in runs %}
+      <tr>
+        <td>{{ run.id }}</td>
+        <td>{{ (run.started_at or '')[:19] }}</td>
+        <td>{{ (run.finished_at or '')[:19] }}</td>
+        <td>{{ run.status }}</td>
+        <td>{{ run.items_new }}</td>
+        <td>{{ run.items_duplicate }}</td>
+        <td>{{ run.errors_count }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">No runs yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

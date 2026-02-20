@@ -1,0 +1,155 @@
+{
+  "sources": [
+    {
+      "id": "edpb",
+      "name": "European Data Protection Board",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://edpb.europa.eu/feed/news_en",
+        "https://edpb.europa.eu/feed/publications_en"
+      ],
+      "language_hint": "en"
+    },
+    {
+      "id": "edps",
+      "name": "European Data Protection Supervisor",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.edps.europa.eu/feed/news_en"
+      ],
+      "language_hint": "en"
+    },
+    {
+      "id": "cnil",
+      "name": "CNIL",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.cnil.fr/fr/rss.xml"
+      ],
+      "language_hint": "fr"
+    },
+    {
+      "id": "aepd",
+      "name": "AEPD",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.aepd.es/noticias/feed.xml"
+      ],
+      "language_hint": "es"
+    },
+    {
+      "id": "bfdi",
+      "name": "BfDI",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.bfdi.bund.de/SiteGlobals/Functions/RSSFeed/Allgemein/rssnewsfeed.xml?nn=418942"
+      ],
+      "language_hint": "de"
+    },
+    {
+      "id": "gpdp",
+      "name": "Garante Privacy",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.gpdp.it/o/gpdp-rss/rss?c=10524",
+        "https://www.gpdp.it/o/gpdp-rss/rss?c=10526",
+        "https://www.gpdp.it/o/gpdp-rss/rss?c=10529",
+        "https://www.gpdp.it/o/gpdp-rss/rss?c=10533"
+      ],
+      "language_hint": "it"
+    },
+    {
+      "id": "opc_canada",
+      "name": "Office of the Privacy Commissioner of Canada",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.priv.gc.ca/en/rss/news/",
+        "https://www.priv.gc.ca/en/rss/pipeda/",
+        "https://www.priv.gc.ca/en/rss/pa/",
+        "https://www.priv.gc.ca/en/rss/sc/",
+        "https://www.priv.gc.ca/en/rss/pr/"
+      ],
+      "language_hint": "en"
+    },
+    {
+      "id": "ftc",
+      "name": "Federal Trade Commission",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.ftc.gov/feeds/press-release.xml",
+        "https://www.ftc.gov/feeds/press-release-consumer-protection.xml",
+        "https://www.ftc.gov/feeds/blog-business.xml",
+        "https://www.consumer.ftc.gov/blog/gd-rss.xml"
+      ],
+      "language_hint": "en"
+    },
+    {
+      "id": "opc_nz",
+      "name": "Office of the Privacy Commissioner NZ",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.privacy.org.nz/tuhono-connect/statements-media-releases/rss/",
+        "https://www.privacy.org.nz/new-on-the-website/rss/",
+        "https://www.privacy.org.nz/resources-and-learning/tribunal-decisions/rss/",
+        "https://www.privacy.org.nz/resources-and-learning/court-decisions/rss/",
+        "https://www.privacy.org.nz/resources-and-learning/insights-reports/rss/"
+      ],
+      "language_hint": "en"
+    },
+    {
+      "id": "anpd",
+      "name": "ANPD Brazil",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.gov.br/anpd/RSS"
+      ],
+      "language_hint": "pt"
+    },
+    {
+      "id": "cppa",
+      "name": "California Privacy Protection Agency",
+      "source_type": "html",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://privacy.ca.gov/about-us/newsroom/"
+      ],
+      "parser": "cppa",
+      "language_hint": "en"
+    },
+    {
+      "id": "ireland_dpc",
+      "name": "Ireland Data Protection Commission",
+      "source_type": "html",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.dataprotection.ie/en/news-media/latest-news",
+        "https://www.dataprotection.ie/en/news-media/press-releases",
+        "https://www.dataprotection.ie/en/news-media/consultations"
+      ],
+      "parser": "ireland_dpc",
+      "language_hint": "en"
+    }
+  ]
+}
