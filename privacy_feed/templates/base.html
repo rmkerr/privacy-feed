@@ -7,12 +7,16 @@
   <link rel="stylesheet" href="{{ request.url_for('static', path='style.css') }}" />
 </head>
 <body>
-  <header>
-    <h1>Privacy Feed Monitor</h1>
+  <header class="app-header">
+    <div>
+      <h1>Privacy Feed Monitor</h1>
+      <p class="header-subtitle">Story pipeline review workspace</p>
+    </div>
     <nav>
-      <a href="{{ request.url_for('inbox_page') }}">Inbox</a>
+      <a href="{{ request.url_for('review_page') }}">Review</a>
+      <a href="{{ request.url_for('briefs_page') }}">Briefs</a>
+      <a href="{{ request.url_for('ops_page') }}">Ops</a>
       <a href="{{ request.url_for('sources_page') }}">Sources</a>
-      <a href="{{ request.url_for('exports_page') }}">Exports</a>
     </nav>
   </header>
   <main>

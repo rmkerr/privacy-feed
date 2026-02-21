@@ -6,15 +6,16 @@ from pathlib import Path
 
 from privacy_feed.config import load_settings
 from privacy_feed.db import Database
-from privacy_feed.translation import ExcerptTranslator
+from privacy_feed.translation import ExcerptTranslator, ReviewAssistant
 
 
 class TranslationTests(unittest.TestCase):
     def test_skips_without_api_key(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
+            db_path = root / "data.db"
             (root / ".env").write_text(
-                "PRIVACY_FEED_DB_PATH=./data.db\nPRIVACY_FEED_TRANSLATION_ENABLED=true\n",
+                f"PRIVACY_FEED_DB_PATH={db_path}\nPRIVACY_FEED_TRANSLATION_ENABLED=true\nOPENAI_API_KEY=\n",
                 encoding="utf-8",
             )
             settings = load_settings(root)
@@ -29,7 +30,8 @@ class TranslationTests(unittest.TestCase):
     def test_cache_hit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            (root / ".env").write_text("PRIVACY_FEED_DB_PATH=./data.db\n", encoding="utf-8")
+            db_path = root / "data.db"
+            (root / ".env").write_text(f"PRIVACY_FEED_DB_PATH={db_path}\nOPENAI_API_KEY=\n", encoding="utf-8")
             settings = load_settings(root)
             db = Database(settings.database_path)
             self.addCleanup(db.close)
@@ -43,6 +45,17 @@ class TranslationTests(unittest.TestCase):
             translated, provider = translator.translate(text, "es")
             self.assertEqual(translated, "Hello privacy")
             self.assertEqual(provider, "openai")
+
+    def test_review_assist_skips_without_api_key(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db_path = root / "data.db"
+            (root / ".env").write_text(f"PRIVACY_FEED_DB_PATH={db_path}\nOPENAI_API_KEY=\n", encoding="utf-8")
+            settings = load_settings(root)
+            assistant = ReviewAssistant(settings)
+            summary, angle = assistant.generate("Title", "Excerpt", None)
+            self.assertIsNone(summary)
+            self.assertIsNone(angle)
 
 
 if __name__ == "__main__":

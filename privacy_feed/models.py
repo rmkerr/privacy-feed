@@ -12,12 +12,19 @@ class SourceType(str, Enum):
 
 class ItemStatus(str, Enum):
     NEW = "new"
-    SAVED = "saved"
-    HIDDEN = "hidden"
-    IN_REVIEW = "in_review"
-    ARCHIVED = "archived"
+    TRIAGED = "triaged"
+    SHORTLISTED = "shortlisted"
     STORY_IDEA = "story_idea"
     PUBLISHED = "published"
+    HIDDEN = "hidden"
+    ARCHIVED = "archived"
+
+
+class ItemPriority(str, Enum):
+    P0 = "p0"
+    P1 = "p1"
+    P2 = "p2"
+    P3 = "p3"
 
 
 class RunStatus(str, Enum):
@@ -31,6 +38,19 @@ class SourceHealth(str, Enum):
     HEALTHY = "healthy"
     DEGRADED = "degraded"
     MANUAL_REVIEW_REQUIRED = "manual_review_required"
+
+
+class SourceIssueState(str, Enum):
+    OPEN = "open"
+    SNOOZED = "snoozed"
+    RESOLVED = "resolved"
+
+
+class SourceIssueSeverity(str, Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
 
 
 @dataclass(slots=True)

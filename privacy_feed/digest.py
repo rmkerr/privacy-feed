@@ -32,18 +32,18 @@ def render_digest_markdown(rows, period: str, anchor: datetime) -> str:
         status = row["status"]
         grouped.setdefault(status, []).append(row)
 
-    order = ["new", "saved", "in_review", "story_idea", "published"]
+    order = ["new", "triaged", "shortlisted", "story_idea", "published"]
     for status in order:
         entries = grouped.get(status, [])
         if not entries:
             continue
         lines.append(f"## {status}")
         for item in entries:
-            discovered = (item["discovered_at"] or "")[:10]
+            published = (item.get("published_at") or item["discovered_at"] or "")[:10]
             source_name = item["source_name"]
             title = item["title"].replace("\n", " ").strip()
             url = item["canonical_url"]
-            lines.append(f"- [{title}]({url}) - {source_name} ({discovered})")
+            lines.append(f"- [{title}]({url}) - {source_name} ({published})")
             if item["excerpt_en"]:
                 lines.append(f"  - EN excerpt: {item['excerpt_en'][:220]}")
             elif item["excerpt"]:

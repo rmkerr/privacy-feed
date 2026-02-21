@@ -9,8 +9,11 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - Source coverage from `sources.yaml` (10 feed-first + CPPA + Ireland DPC custom HTML adapters)
 - Dedupe by canonical URL and normalized-title date bucket
 - Source health tracking (`healthy`, `degraded`, `manual_review_required`)
-- Inbox UI with triage states (`new`, `saved`, `hidden`, `in_review`, `archived`, `story_idea`, `published`)
-- Notes/tags, source health dashboard, markdown digest export
+- Review queue UI with editorial states (`new`, `triaged`, `shortlisted`, `story_idea`, `published`, `hidden`, `archived`)
+- Required priority workflow (`p0`-`p3`) when items leave `new`
+- Theme/custom tags, notes, optional AI assist (summary + angle)
+- Daily brief generation (in-app + markdown export)
+- Ops queue for source issues (`open`, `snoozed`, `resolved`) with severity + notes
 - Excerpt translation hook via OpenAI API
 - LLM ranking schema/hooks scaffolded but disabled by default
 
@@ -32,6 +35,10 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - Initialize database:
   ```bash
   ./privacy-feed init-db
+  ```
+- Apply migrations for existing DBs:
+  ```bash
+  ./privacy-feed migrate
   ```
 - Run all sources:
   ```bash
@@ -55,20 +62,23 @@ Local single-user scraper + review UI for privacy/news monitoring.
   ```
 
 ## Web UI
-- Inbox: `/inbox`
-- Item detail: `/items/<id>`
+- Review queue: `/review` (and `/inbox` redirects here)
+- Daily briefs: `/briefs`
+- Ops queue: `/ops`
 - Source health: `/sources`
-- Digest preview: `/exports`
+- `/exports` redirects to `/briefs`
 
 ## API
 - `GET /healthz`
-- `GET /api/items?status=&source=&tag=&from=&to=&q=`
+- `GET /api/items?status=&source=&tag=&theme_tag=&priority=&from=&to=&q=`
 - `PATCH /api/items/{id}`
-- `POST /api/items/{id}/notes`
+- `POST /api/items/{id}/assist`
 - `GET /api/sources`
 - `GET /api/sources/health`
+- `GET /api/ops/issues?state=`
+- `PATCH /api/ops/issues/{id}`
 - `POST /api/runs/manual`
-- `GET /api/exports/digest?period=daily|weekly&date=YYYY-MM-DD`
+- `GET /api/briefs/daily?date=YYYY-MM-DD`
 
 ## Scheduling
 Install cron entries (daily ingest + weekly digest):

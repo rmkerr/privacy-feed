@@ -2,40 +2,66 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
+from .briefs import build_daily_brief
 from .config import Settings, load_settings
 from .db import Database
-from .digest import build_digest
 from .ingest import IngestionService
-from .models import ItemStatus
+from .models import ItemPriority, ItemStatus, SourceIssueSeverity, SourceIssueState
+from .translation import ReviewAssistant
 
 
 logger = logging.getLogger(__name__)
 
 
 VALID_STATUSES = {status_value.value for status_value in ItemStatus}
+VALID_PRIORITIES = {priority.value for priority in ItemPriority}
+VALID_ISSUE_STATES = {state_value.value for state_value in SourceIssueState}
+VALID_ISSUE_SEVERITIES = {severity_value.value for severity_value in SourceIssueSeverity}
+
+THEME_TAXONOMY = [
+    "enforcement",
+    "policy",
+    "litigation",
+    "adtech",
+    "ai",
+    "children",
+    "health",
+    "biometrics",
+    "cross_border",
+    "security",
+]
 
 
 class PatchItemPayload(BaseModel):
     status: str | None = None
+    priority: str | None = None
     tags: list[str] | None = None
-
-
-class ItemNotePayload(BaseModel):
-    note: str
+    theme_tags: list[str] | None = None
+    note_append: str | None = None
 
 
 class ManualRunPayload(BaseModel):
     source_id: str | None = None
 
+
+class PatchSourceIssuePayload(BaseModel):
+    state: str | None = None
+    severity: str | None = None
+    snoozed_until: str | None = None
+    note: str | None = None
+
+
+def _today_utc() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -43,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.database_path)
     db.init_db()
     ingestion = IngestionService(settings, db)
+    assistant = ReviewAssistant(settings)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -71,31 +98,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/")
     def root(request: Request):
-        return RedirectResponse(url=request.url_for("inbox_page"), status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        return RedirectResponse(url=request.url_for("review_page"), status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
     @app.get("/api/items")
     def api_items(
         status_value: str | None = Query(None, alias="status"),
         source: str | None = None,
         tag: str | None = None,
+        theme_tag: str | None = None,
+        priority: str | None = None,
         from_date: str | None = Query(None, alias="from"),
         to_date: str | None = Query(None, alias="to"),
         q: str | None = None,
-        sort: str = "discovered_at",
+        sort: str = "published_at",
     ):
+        if status_value and status_value not in VALID_STATUSES:
+            raise HTTPException(status_code=400, detail="invalid status")
+        if priority and priority not in VALID_PRIORITIES:
+            raise HTTPException(status_code=400, detail="invalid priority")
+
         rows = db.query_items(
             status=status_value,
             source=source,
             tag=tag,
+            theme_tag=theme_tag,
+            priority=priority,
             from_date=from_date,
             to_date=to_date,
             q=q,
             sort_by=sort,
+            date_field="published_at",
         )
         items = []
         for row in rows:
             payload = dict(row)
             payload["tags"] = db.get_item_tags(int(row["id"]))
+            payload["theme_tags"] = db.get_item_theme_tags(int(row["id"]))
             items.append(payload)
         return {"items": items, "count": len(items)}
 
@@ -103,27 +141,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def api_patch_item(item_id: int, payload: PatchItemPayload):
         if payload.status and payload.status not in VALID_STATUSES:
             raise HTTPException(status_code=400, detail="invalid status")
+        if payload.priority and payload.priority not in VALID_PRIORITIES:
+            raise HTTPException(status_code=400, detail="invalid priority")
+        invalid_theme_tags = sorted({t for t in (payload.theme_tags or []) if t not in THEME_TAXONOMY})
+        if invalid_theme_tags:
+            raise HTTPException(status_code=400, detail=f"invalid theme tags: {', '.join(invalid_theme_tags)}")
 
         item = db.get_item(item_id)
         if not item:
             raise HTTPException(status_code=404, detail="item not found")
 
-        db.set_item_status_and_tags(item_id, status=payload.status, tags=payload.tags)
-        updated = db.get_item(item_id)
-        return {"item": dict(updated) if updated else None, "tags": db.get_item_tags(item_id)}
+        next_status = payload.status if payload.status is not None else item["status"]
+        next_priority = payload.priority if payload.priority is not None else item.get("priority")
+        if next_status != ItemStatus.NEW.value and not next_priority:
+            raise HTTPException(status_code=422, detail="priority is required when leaving new")
 
-    @app.post("/api/items/{item_id}/notes")
-    def api_post_item_note(item_id: int, payload: ItemNotePayload):
-        note = (payload.note or "").strip()
-        if not note:
-            raise HTTPException(status_code=400, detail="note is required")
+        try:
+            updated = db.set_item_review(
+                item_id=item_id,
+                status=payload.status,
+                priority=payload.priority,
+                tags=payload.tags,
+                theme_tags=payload.theme_tags,
+                note_append=payload.note_append,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
 
+        if not updated:
+            raise HTTPException(status_code=404, detail="item not found")
+
+        updated["tags"] = db.get_item_tags(item_id)
+        updated["theme_tags"] = db.get_item_theme_tags(item_id)
+        updated["notes"] = db.get_item_notes(item_id)
+        return {"item": updated}
+
+    @app.post("/api/items/{item_id}/assist")
+    def api_item_assist(item_id: int):
         item = db.get_item(item_id)
         if not item:
             raise HTTPException(status_code=404, detail="item not found")
 
-        db.add_item_note(item_id, note)
-        return {"notes": db.get_item_notes(item_id)}
+        summary, angle = assistant.generate(
+            title=item.get("title") or "",
+            excerpt=item.get("excerpt_en") or item.get("excerpt"),
+            body_text=item.get("body_text"),
+        )
+        generated = bool(summary or angle)
+        updated = None
+        if generated:
+            updated = db.set_item_assist(item_id, summary=summary, angle=angle)
+
+        return {
+            "available": bool(settings.openai_api_key),
+            "generated": generated,
+            "summary": summary,
+            "angle": angle,
+            "item": updated,
+        }
 
     @app.get("/api/sources")
     def api_sources():
@@ -132,6 +207,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/sources/health")
     def api_sources_health():
         return {"sources": db.list_sources_health()}
+
+    @app.get("/api/ops/issues")
+    def api_ops_issues(state_value: str | None = Query(None, alias="state")):
+        if state_value and state_value not in VALID_ISSUE_STATES:
+            raise HTTPException(status_code=400, detail="invalid state")
+        return {"issues": db.list_source_issues(state=state_value)}
+
+    @app.patch("/api/ops/issues/{issue_id}")
+    def api_patch_ops_issue(issue_id: int, payload: PatchSourceIssuePayload):
+        if payload.state and payload.state not in VALID_ISSUE_STATES:
+            raise HTTPException(status_code=400, detail="invalid state")
+        if payload.severity and payload.severity not in VALID_ISSUE_SEVERITIES:
+            raise HTTPException(status_code=400, detail="invalid severity")
+
+        updated = db.update_source_issue(
+            issue_id=issue_id,
+            state=payload.state,
+            severity=payload.severity,
+            snoozed_until=payload.snoozed_until,
+            note=payload.note,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="issue not found")
+        return {"issue": updated, "notes": db.get_source_issue_notes(issue_id)}
 
     @app.post("/api/runs/manual")
     def api_manual_run(payload: ManualRunPayload):
@@ -144,88 +243,149 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "errors": run_summary.errors,
         }
 
-    @app.get("/api/exports/digest")
-    def api_export_digest(
-        period: str = "daily",
-        date: str = Query(default_factory=lambda: datetime.now(timezone.utc).date().isoformat()),
-    ):
+    @app.get("/api/briefs/daily")
+    def api_daily_brief(date: str = Query(default_factory=_today_utc)):
         try:
-            markdown = build_digest(db, period=period, date_value=date)
-            return {"period": period, "date": date, "markdown": markdown}
+            return build_daily_brief(db, date_value=date)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.get("/inbox", response_class=HTMLResponse, name="inbox_page")
-    def inbox_page(
+    @app.get("/inbox")
+    def inbox_redirect(request: Request):
+        return RedirectResponse(url=request.url_for("review_page"), status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+    @app.get("/review", response_class=HTMLResponse, name="review_page")
+    def review_page(
         request: Request,
-        status_value: str = Query(ItemStatus.NEW.value, alias="status"),
+        item_id: int | None = None,
         source: str | None = None,
-        tag: str | None = None,
         q: str | None = None,
-        language: str | None = None,
-        sort: str = "discovered_at",
+        sort: str = "published_at",
     ):
-        rows = db.query_items(status=status_value or None, source=source, tag=tag, q=q, sort_by=sort)
-        items = []
+        now_utc = datetime.now(timezone.utc)
+        review_window_start = now_utc - timedelta(days=30)
+        rows = db.query_items(
+            status=ItemStatus.NEW.value,
+            source=source,
+            from_date=review_window_start.isoformat(),
+            to_date=now_utc.isoformat(),
+            q=q,
+            sort_by=sort,
+            date_field="published_at",
+            limit=500,
+        )
+        queue_items = []
         for row in rows:
             payload = dict(row)
             payload["tags"] = db.get_item_tags(int(row["id"]))
-            if language and payload.get("lang") != language:
-                continue
-            items.append(payload)
+            payload["theme_tags"] = db.get_item_theme_tags(int(row["id"]))
+            queue_items.append(payload)
 
+        selected_item = None
+        if queue_items:
+            if item_id is not None:
+                selected_item = next((entry for entry in queue_items if int(entry["id"]) == item_id), None)
+            if not selected_item:
+                selected_item = queue_items[0]
+
+        selected_notes = db.get_item_notes(int(selected_item["id"])) if selected_item else []
         return templates.TemplateResponse(
-            "inbox.html",
+            request,
+            "review.html",
             {
                 "request": request,
-                "items": items,
+                "queue_items": queue_items,
+                "selected_item": selected_item,
+                "selected_notes": selected_notes,
                 "sources": db.list_sources(),
-                "selected_status": status_value,
                 "selected_source": source,
-                "selected_tag": tag,
                 "selected_q": q,
-                "selected_language": language,
                 "selected_sort": sort,
-                "statuses": sorted(VALID_STATUSES),
+                "review_window_days": 30,
+                "reviewed_today": db.count_items_reviewed_on(_today_utc()),
+                "queue_total": len(queue_items),
+                "statuses": [
+                    ItemStatus.NEW.value,
+                    ItemStatus.TRIAGED.value,
+                    ItemStatus.SHORTLISTED.value,
+                    ItemStatus.STORY_IDEA.value,
+                    ItemStatus.PUBLISHED.value,
+                    ItemStatus.HIDDEN.value,
+                    ItemStatus.ARCHIVED.value,
+                ],
+                "priorities": [
+                    ItemPriority.P0.value,
+                    ItemPriority.P1.value,
+                    ItemPriority.P2.value,
+                    ItemPriority.P3.value,
+                ],
+                "theme_taxonomy": THEME_TAXONOMY,
             },
         )
 
-    @app.api_route("/items/{item_id}", methods=["GET", "POST"], response_class=HTMLResponse, name="item_detail_page")
-    async def item_detail_page(request: Request, item_id: int):
-        item = db.get_item(item_id)
-        if not item:
-            raise HTTPException(status_code=404, detail="Not found")
+    @app.get("/briefs", response_class=HTMLResponse, name="briefs_page")
+    def briefs_page(
+        request: Request,
+        date: str = Query(default_factory=_today_utc),
+        download: str | None = None,
+    ):
+        try:
+            brief = build_daily_brief(db, date_value=date)
+        except ValueError as exc:
+            brief = {"date": date, "sections": [], "markdown": f"Error: {exc}\n"}
 
-        if request.method == "POST":
-            form = await request.form()
-            action = form.get("action")
-            if action == "update":
-                status_form = form.get("status")
-                tags_csv = form.get("tags", "")
-                tags = [t.strip() for t in tags_csv.split(",") if t.strip()]
-                if status_form not in VALID_STATUSES:
-                    status_form = None
-                db.set_item_status_and_tags(item_id, status=status_form, tags=tags)
-            elif action == "note":
-                note = (form.get("note") or "").strip()
-                if note:
-                    db.add_item_note(item_id, note)
-            return RedirectResponse(url=request.url_for("item_detail_page", item_id=item_id), status_code=status.HTTP_303_SEE_OTHER)
+        if download == "1":
+            filename = f"daily-brief-{brief['date']}.md"
+            return Response(
+                content=str(brief["markdown"]),
+                media_type="text/markdown",
+                headers={"Content-Disposition": f"attachment; filename={filename}"},
+            )
 
         return templates.TemplateResponse(
-            "item_detail.html",
+            request,
+            "briefs.html",
             {
                 "request": request,
-                "item": dict(item),
-                "notes": db.get_item_notes(item_id),
-                "tags": db.get_item_tags(item_id),
-                "statuses": sorted(VALID_STATUSES),
+                "date_value": brief["date"],
+                "sections": brief["sections"],
+                "markdown": brief["markdown"],
+            },
+        )
+
+    @app.get("/ops", response_class=HTMLResponse, name="ops_page")
+    def ops_page(
+        request: Request,
+        state: str = Query(SourceIssueState.OPEN.value),
+    ):
+        selected_state = state if state in VALID_ISSUE_STATES else SourceIssueState.OPEN.value
+        issues = db.list_source_issues(state=selected_state)
+        for issue in issues:
+            issue["notes"] = db.get_source_issue_notes(int(issue["id"]))[:3]
+
+        return templates.TemplateResponse(
+            request,
+            "ops.html",
+            {
+                "request": request,
+                "issues": issues,
+                "selected_state": selected_state,
+                "states": [SourceIssueState.OPEN.value, SourceIssueState.SNOOZED.value, SourceIssueState.RESOLVED.value],
+                "severities": [
+                    SourceIssueSeverity.LOW.value,
+                    SourceIssueSeverity.MEDIUM.value,
+                    SourceIssueSeverity.HIGH.value,
+                    SourceIssueSeverity.CRITICAL.value,
+                ],
+                "sources": db.list_sources_health(),
+                "runs": db.latest_runs(20),
             },
         )
 
     @app.get("/sources", response_class=HTMLResponse, name="sources_page")
     def sources_page(request: Request):
         return templates.TemplateResponse(
+            request,
             "sources.html",
             {
                 "request": request,
@@ -234,28 +394,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
-    @app.get("/exports", response_class=HTMLResponse, name="exports_page")
-    def exports_page(
-        request: Request,
-        period: str = "daily",
-        date: str = Query(default_factory=lambda: datetime.now(timezone.utc).date().isoformat()),
-        generate: str | None = None,
-    ):
-        content = None
-        if generate == "1":
-            try:
-                content = build_digest(db, period=period, date_value=date)
-            except ValueError as exc:
-                content = f"Error: {exc}"
-
-        return templates.TemplateResponse(
-            "exports.html",
-            {
-                "request": request,
-                "period": period,
-                "date_value": date,
-                "content": content,
-            },
-        )
+    @app.get("/exports")
+    def exports_redirect(request: Request):
+        return RedirectResponse(url=request.url_for("briefs_page"), status_code=status.HTTP_307_TEMPORARY_REDIRECT)
 
     return app

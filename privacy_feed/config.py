@@ -31,6 +31,7 @@ class Settings:
     respect_robots_default: bool
     translation_enabled: bool
     translation_model: str
+    assist_model: str
     openai_api_key: str | None
     llm_ranking_enabled: bool
     max_retries: int
@@ -65,6 +66,7 @@ def load_settings(base_dir: Path | None = None) -> Settings:
         respect_robots_default=strtobool(os.getenv("PRIVACY_FEED_RESPECT_ROBOTS"), True),
         translation_enabled=strtobool(os.getenv("PRIVACY_FEED_TRANSLATION_ENABLED"), True),
         translation_model=os.getenv("PRIVACY_FEED_TRANSLATION_MODEL", "gpt-4o-mini"),
+        assist_model=os.getenv("PRIVACY_FEED_ASSIST_MODEL", "gpt-4o-mini"),
         openai_api_key=os.getenv("OPENAI_API_KEY"),
         llm_ranking_enabled=strtobool(os.getenv("PRIVACY_FEED_LLM_RANKING_ENABLED"), False),
         max_retries=int(os.getenv("PRIVACY_FEED_MAX_RETRIES", "3")),

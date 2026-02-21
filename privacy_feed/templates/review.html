@@ -1,0 +1,396 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="review-meta">
+  <h2>Daily Review Queue</h2>
+  <p>
+    Remaining: <strong data-queue-remaining>{{ queue_total }}</strong>
+    <span class="meta-sep">|</span>
+    Window: <strong>Last {{ review_window_days }} days</strong>
+    <span class="meta-sep">|</span>
+    Reviewed today: <strong>{{ reviewed_today }}</strong>
+  </p>
+</section>
+
+<section>
+  <form method="get" class="filters">
+    <label>Source
+      <select name="source">
+        <option value="">All</option>
+        {% for source in sources %}
+        <option value="{{ source.id }}" {% if selected_source == source.id %}selected{% endif %}>{{ source.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label>Search
+      <input type="text" name="q" value="{{ selected_q or '' }}" placeholder="title/excerpt/body" />
+    </label>
+
+    <label>Sort
+      <select name="sort">
+        <option value="published_at" {% if selected_sort == 'published_at' %}selected{% endif %}>published_at</option>
+        <option value="discovered_at" {% if selected_sort == 'discovered_at' %}selected{% endif %}>discovered_at</option>
+      </select>
+    </label>
+
+    <button type="submit">Apply</button>
+  </form>
+</section>
+
+<div class="review-layout" data-review-root>
+  <aside class="queue-panel">
+    <h3>Queue</h3>
+    <ul class="queue-list" data-queue-list>
+      {% for item in queue_items %}
+      <li class="queue-item {% if selected_item and item.id == selected_item.id %}is-selected{% endif %}" data-item-id="{{ item.id }}">
+        <a href="{{ request.url_for('review_page') }}?item_id={{ item.id }}{% if selected_source %}&source={{ selected_source }}{% endif %}{% if selected_q %}&q={{ selected_q }}{% endif %}{% if selected_sort %}&sort={{ selected_sort }}{% endif %}">
+          <strong>{{ item.title }}</strong>
+          <span>{{ item.source_id }} · {{ ((item.published_at or item.discovered_at) or '')[:19] }}</span>
+        </a>
+      </li>
+      {% else %}
+      <li class="queue-empty">Queue is empty.</li>
+      {% endfor %}
+    </ul>
+  </aside>
+
+  <section class="detail-panel" data-detail-panel>
+    {% if selected_item %}
+    <div data-current-item data-item-id="{{ selected_item.id }}">
+      <h3>{{ selected_item.title }}</h3>
+      <p>
+        <strong>Source:</strong> {{ selected_item.source_id }}
+        <span class="meta-sep">|</span>
+        <strong>Status:</strong> <span data-current-status>{{ selected_item.status }}</span>
+      </p>
+      <p><a href="{{ selected_item.canonical_url }}" target="_blank" rel="noreferrer">Open original</a></p>
+
+      <p class="inline-error" data-review-error hidden></p>
+
+      <form data-review-form>
+        <label>Status
+          <select name="status" data-status-input>
+            {% for status in statuses %}
+            <option value="{{ status }}" {% if status == selected_item.status %}selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label>Priority
+          <select name="priority" data-priority-input>
+            <option value="">Select priority</option>
+            {% for priority in priorities %}
+            <option value="{{ priority }}" {% if priority == selected_item.priority %}selected{% endif %}>{{ priority|upper }}</option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <fieldset>
+          <legend>Theme Tags</legend>
+          <div class="tag-grid">
+            {% for theme in theme_taxonomy %}
+            <label class="checkbox-label">
+              <input type="checkbox" value="{{ theme }}" data-theme-checkbox {% if theme in selected_item.theme_tags %}checked{% endif %} />
+              {{ theme }}
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+
+        <label>Custom Tags (comma separated)
+          <input type="text" name="tags" data-tags-input value="{{ selected_item.tags|join(', ') }}" />
+        </label>
+
+        <label>Review Note
+          <textarea name="note" rows="4" data-note-input placeholder="Why this matters, risks, and possible angle"></textarea>
+        </label>
+
+        <div class="button-row">
+          <button type="button" data-assist-btn>Generate Assist</button>
+          <button type="submit" data-submit-mode="save">Save</button>
+          <button type="submit" data-submit-mode="save_next">Save + Next</button>
+        </div>
+      </form>
+
+      <div class="assist-block" data-assist-block>
+        {% if selected_item.assist_summary or selected_item.assist_angle %}
+        <h4>Assist</h4>
+        {% if selected_item.assist_summary %}<p><strong>Summary:</strong> <span data-assist-summary>{{ selected_item.assist_summary }}</span></p>{% else %}<p><strong>Summary:</strong> <span data-assist-summary></span></p>{% endif %}
+        {% if selected_item.assist_angle %}<p><strong>Angle:</strong> <span data-assist-angle>{{ selected_item.assist_angle }}</span></p>{% else %}<p><strong>Angle:</strong> <span data-assist-angle></span></p>{% endif %}
+        {% else %}
+        <h4>Assist</h4>
+        <p><strong>Summary:</strong> <span data-assist-summary></span></p>
+        <p><strong>Angle:</strong> <span data-assist-angle></span></p>
+        {% endif %}
+      </div>
+
+      {% if selected_item.excerpt or selected_item.excerpt_en %}
+      <h4>Excerpt</h4>
+      <p>{{ selected_item.excerpt_en or selected_item.excerpt }}</p>
+      {% endif %}
+
+      <h4>Recent Notes</h4>
+      <ul data-notes-list>
+        {% for note in selected_notes %}
+        <li><strong>{{ note.created_at[:19] }}:</strong> {{ note.note }}</li>
+        {% else %}
+        <li>No notes yet.</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% else %}
+    <h3>Queue complete</h3>
+    <p>No new items match your filters.</p>
+    {% endif %}
+  </section>
+</div>
+
+<script>
+(() => {
+  const root = document.querySelector("[data-review-root]");
+  if (!root) {
+    return;
+  }
+
+  const form = root.querySelector("[data-review-form]");
+  const current = root.querySelector("[data-current-item]");
+  const queueList = root.querySelector("[data-queue-list]");
+  const queueCountEl = document.querySelector("[data-queue-remaining]");
+  const assistButton = root.querySelector("[data-assist-btn]");
+  const errorEl = root.querySelector("[data-review-error]");
+  const notesList = root.querySelector("[data-notes-list]");
+
+  if (!form || !current || !queueList) {
+    return;
+  }
+
+  const baseParams = new URLSearchParams(window.location.search);
+  baseParams.delete("item_id");
+
+  const getCurrentId = () => Number.parseInt(current.dataset.itemId || "0", 10);
+
+  const itemIds = () => {
+    return Array.from(queueList.querySelectorAll("[data-item-id]"))
+      .map((node) => Number.parseInt(node.dataset.itemId || "0", 10))
+      .filter((value) => Number.isFinite(value) && value > 0);
+  };
+
+  const setError = (message) => {
+    if (!errorEl) {
+      return;
+    }
+    if (!message) {
+      errorEl.hidden = true;
+      errorEl.textContent = "";
+      return;
+    }
+    errorEl.hidden = false;
+    errorEl.textContent = message;
+  };
+
+  const updateQueueCount = () => {
+    if (!queueCountEl) {
+      return;
+    }
+    queueCountEl.textContent = String(itemIds().length);
+  };
+
+  const navigateTo = (itemId) => {
+    const params = new URLSearchParams(baseParams.toString());
+    if (itemId) {
+      params.set("item_id", String(itemId));
+    }
+    const query = params.toString();
+    window.location.href = query ? `/review?${query}` : "/review";
+  };
+
+  const removeCurrentFromQueue = () => {
+    const id = getCurrentId();
+    const node = queueList.querySelector(`[data-item-id="${id}"]`);
+    if (node) {
+      node.remove();
+      updateQueueCount();
+    }
+  };
+
+  const findNextId = () => {
+    const ids = itemIds();
+    if (!ids.length) {
+      return null;
+    }
+    const currentId = getCurrentId();
+    const currentIndex = ids.indexOf(currentId);
+    if (currentIndex === -1) {
+      return ids[0];
+    }
+    if (currentIndex < ids.length - 1) {
+      return ids[currentIndex + 1];
+    }
+    return ids[0] || null;
+  };
+
+  const renderNotes = (notes) => {
+    if (!notesList) {
+      return;
+    }
+
+    notesList.textContent = "";
+    const rows = Array.isArray(notes) ? notes : [];
+    if (!rows.length) {
+      const empty = document.createElement("li");
+      empty.textContent = "No notes yet.";
+      notesList.append(empty);
+      return;
+    }
+
+    for (const note of rows) {
+      const li = document.createElement("li");
+      const createdAt = String(note?.created_at || "").slice(0, 19);
+      const text = String(note?.note || "");
+      if (createdAt) {
+        const stamp = document.createElement("strong");
+        stamp.textContent = `${createdAt}:`;
+        li.append(stamp, ` ${text}`);
+      } else {
+        li.textContent = text;
+      }
+      notesList.append(li);
+    }
+  };
+
+  const parseTags = (value) => {
+    return value
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+  };
+
+  const getThemeTags = () => {
+    return Array.from(form.querySelectorAll("[data-theme-checkbox]:checked")).map((box) => box.value);
+  };
+
+  const submitReview = async (mode) => {
+    const itemId = getCurrentId();
+    const statusInput = form.querySelector("[data-status-input]");
+    const priorityInput = form.querySelector("[data-priority-input]");
+    const tagsInput = form.querySelector("[data-tags-input]");
+    const noteInput = form.querySelector("[data-note-input]");
+
+    const nextStatus = (statusInput?.value || "").trim();
+    const nextPriority = (priorityInput?.value || "").trim();
+    if (nextStatus !== "new" && !nextPriority) {
+      setError("Priority is required when leaving new.");
+      return;
+    }
+
+    const payload = {
+      status: nextStatus || null,
+      priority: nextPriority || null,
+      tags: parseTags(tagsInput?.value || ""),
+      theme_tags: getThemeTags(),
+      note_append: (noteInput?.value || "").trim() || null,
+    };
+
+    setError("");
+    const buttons = form.querySelectorAll("button");
+    buttons.forEach((button) => { button.disabled = true; });
+
+    try {
+      const response = await fetch(`/api/items/${itemId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        const details = await response.json().catch(() => ({}));
+        const message = details?.detail || "Could not save item.";
+        throw new Error(message);
+      }
+
+      const data = await response.json();
+      const updated = data?.item || {};
+      const updatedStatus = updated.status || nextStatus;
+      const nextIdBeforeQueueUpdate = mode === "save_next" ? findNextId() : null;
+
+      if (updatedStatus !== "new") {
+        removeCurrentFromQueue();
+      }
+
+      if (mode === "save_next") {
+        const fallbackNextId = findNextId();
+        const targetId =
+          nextIdBeforeQueueUpdate && nextIdBeforeQueueUpdate !== itemId
+            ? nextIdBeforeQueueUpdate
+            : fallbackNextId;
+        navigateTo(targetId);
+        return;
+      }
+
+      const statusLabel = root.querySelector("[data-current-status]");
+      if (statusLabel) {
+        statusLabel.textContent = updatedStatus;
+      }
+      if (noteInput) {
+        noteInput.value = "";
+      }
+      if (Array.isArray(updated.notes)) {
+        renderNotes(updated.notes);
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not save item.");
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  };
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const submitter = event.submitter;
+    const mode = submitter?.dataset?.submitMode || "save";
+    void submitReview(mode);
+  });
+
+  if (assistButton) {
+    assistButton.addEventListener("click", async () => {
+      const itemId = getCurrentId();
+      setError("");
+      assistButton.disabled = true;
+      try {
+        const response = await fetch(`/api/items/${itemId}/assist`, { method: "POST" });
+        if (!response.ok) {
+          throw new Error("Assist failed.");
+        }
+        const payload = await response.json();
+        if (!payload.available) {
+          setError("Assist unavailable: OPENAI_API_KEY is not configured.");
+          return;
+        }
+        const summaryEl = root.querySelector("[data-assist-summary]");
+        const angleEl = root.querySelector("[data-assist-angle]");
+        if (summaryEl) {
+          summaryEl.textContent = payload.summary || "";
+        }
+        if (angleEl) {
+          angleEl.textContent = payload.angle || "";
+        }
+      } catch (_error) {
+        setError("Assist generation failed.");
+      } finally {
+        assistButton.disabled = false;
+      }
+    });
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      void submitReview("save_next");
+    }
+    if (event.altKey && (event.key === "s" || event.key === "S")) {
+      event.preventDefault();
+      void submitReview("save");
+    }
+  });
+})();
+</script>
+{% endblock %}

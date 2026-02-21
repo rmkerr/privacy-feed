@@ -140,7 +140,7 @@ class IngestionService:
                     str(exc),
                     details={"attempt": attempt},
                 )
-                self.db.mark_source_failure(source.id, str(exc), manual_review_required=True)
+                self.db.mark_source_failure(source.id, str(exc), manual_review_required=True, run_id=run_id)
                 logger.warning(
                     "source_blocked source=%s attempt=%s/%s error=%s",
                     source.id,
@@ -170,7 +170,7 @@ class IngestionService:
                     )
                     time.sleep(backoff)
                 else:
-                    self.db.mark_source_failure(source.id, str(exc), manual_review_required=False)
+                    self.db.mark_source_failure(source.id, str(exc), manual_review_required=False, run_id=run_id)
                     logger.error(
                         "source_failed source=%s attempt=%s/%s error=%s",
                         source.id,
@@ -181,7 +181,7 @@ class IngestionService:
                     return IngestResult(new_items=0, duplicate_items=0, errors=1)
 
         if last_error:
-            self.db.mark_source_failure(source.id, str(last_error), manual_review_required=False)
+            self.db.mark_source_failure(source.id, str(last_error), manual_review_required=False, run_id=run_id)
         return IngestResult(new_items=0, duplicate_items=0, errors=1)
 
     def _ingest_source(self, source: SourceConfig, run_id: int) -> IngestResult:
@@ -267,15 +267,19 @@ class IngestionService:
             "published_at": published_iso,
             "published_date_bucket": published_bucket,
             "discovered_at": discovered_iso,
+            "reviewed_at": None,
             "lang": lang,
             "excerpt": excerpt,
             "excerpt_en": excerpt_en,
             "body_text": body_text,
             "dedupe_key": dedupe_key,
             "status": "new",
+            "priority": None,
             "translation_provider": translation_provider,
             "llm_rank": ranking.rank,
             "llm_rank_reason": ranking.reason,
+            "assist_summary": None,
+            "assist_angle": None,
             "is_primary": 1,
             "primary_item_id": None,
             "created_at": discovered_iso,

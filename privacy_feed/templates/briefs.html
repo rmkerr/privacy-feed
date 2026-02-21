@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<section>
+  <h2>Daily Brief</h2>
+  <form method="get" class="filters">
+    <label>Date
+      <input type="date" name="date" value="{{ date_value }}" />
+    </label>
+    <button type="submit">Refresh</button>
+    <button type="submit" name="download" value="1">Download Markdown</button>
+  </form>
+</section>
+
+<section>
+  <h3>Sections</h3>
+  <div class="brief-grid">
+    {% for section in sections %}
+    <article class="brief-card">
+      <h4>{{ section["title"] }}</h4>
+      <p>{{ section["items"]|length }} item(s)</p>
+      <ul>
+        {% for item in section["items"][:5] %}
+        <li><a href="{{ item.canonical_url }}" target="_blank" rel="noreferrer">{{ item.title }}</a></li>
+        {% else %}
+        <li>No items.</li>
+        {% endfor %}
+      </ul>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<section>
+  <h3>Markdown</h3>
+  <pre class="body-text">{{ markdown }}</pre>
+</section>
+{% endblock %}
