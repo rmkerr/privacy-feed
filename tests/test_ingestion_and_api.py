@@ -47,7 +47,7 @@ class FakeFetcher:
 
 
 class IngestionAndAPITests(unittest.TestCase):
-    def _write_sources(self, path: Path):
+    def _write_sources(self, path: Path, rss_metadata: dict | None = None):
         payload = {
             "sources": [
                 {
@@ -58,6 +58,7 @@ class IngestionAndAPITests(unittest.TestCase):
                     "enabled": True,
                     "urls": ["https://example.org/feed.xml"],
                     "language_hint": "en",
+                    "metadata": rss_metadata or {},
                 },
                 {
                     "id": "html_one",
@@ -73,9 +74,9 @@ class IngestionAndAPITests(unittest.TestCase):
         }
         path.write_text(json.dumps(payload), encoding="utf-8")
 
-    def _build_env(self, root: Path) -> tuple[Database, IngestionService, TestClient]:
+    def _build_env(self, root: Path, rss_metadata: dict | None = None) -> tuple[Database, IngestionService, TestClient]:
         sources_path = root / "sources.yaml"
-        self._write_sources(sources_path)
+        self._write_sources(sources_path, rss_metadata=rss_metadata)
 
         db_path = root / "data.db"
         (root / ".env").write_text(
@@ -97,6 +98,129 @@ class IngestionAndAPITests(unittest.TestCase):
         client = TestClient(app)
         self.addCleanup(client.close)
         return db, service, client
+
+    def test_metadata_can_disable_article_body_fetch(self):
+        class CountingFetcher(FakeFetcher):
+            def __init__(self):
+                super().__init__()
+                self.article_body_calls = 0
+
+            def fetch_article_body(self, source, url):
+                self.article_body_calls += 1
+                return super().fetch_article_body(source, url)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            _, service, _ = self._build_env(root, rss_metadata={"fetch_article_body": False})
+
+            fetcher = CountingFetcher()
+            service.fetcher = fetcher
+            service.run(trigger="test", source_id="rss_one")
+
+            self.assertEqual(fetcher.article_body_calls, 0)
+
+    def test_metadata_can_limit_article_body_fetch_to_recent_items(self):
+        class RecencyFetcher(FakeFetcher):
+            def __init__(self):
+                super().__init__()
+                self.article_body_calls = 0
+
+            def fetch_feed_candidates(self, source):
+                now = datetime.now(timezone.utc)
+                recent = (now - timedelta(hours=12)).isoformat()
+                stale = (now - timedelta(days=10)).isoformat()
+                return [
+                    CandidateItem(
+                        source_id=source.id,
+                        title="Recent item",
+                        url="https://example.org/recent",
+                        published_at=recent,
+                        excerpt="Recent privacy update",
+                        external_id="recent-1",
+                        lang_hint="en",
+                    ),
+                    CandidateItem(
+                        source_id=source.id,
+                        title="Old item",
+                        url="https://example.org/old",
+                        published_at=stale,
+                        excerpt="Older privacy update",
+                        external_id="old-1",
+                        lang_hint="en",
+                    ),
+                ]
+
+            def fetch_article_body(self, source, url):
+                self.article_body_calls += 1
+                return super().fetch_article_body(source, url)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            _, service, _ = self._build_env(root, rss_metadata={"fetch_article_body_max_age_days": 2})
+
+            fetcher = RecencyFetcher()
+            service.fetcher = fetcher
+            service.run(trigger="test", source_id="rss_one")
+
+            self.assertEqual(fetcher.article_body_calls, 1)
+
+    def test_metadata_can_limit_ingestion_to_recent_items(self):
+        class AgeGateFetcher(FakeFetcher):
+            def fetch_feed_candidates(self, source):
+                now = datetime.now(timezone.utc)
+                recent = (now - timedelta(days=5)).isoformat()
+                stale = (now - timedelta(days=60)).isoformat()
+                return [
+                    CandidateItem(
+                        source_id=source.id,
+                        title="Recent item",
+                        url="https://example.org/recent",
+                        published_at=recent,
+                        excerpt="Recent privacy update",
+                        external_id="recent-1",
+                        lang_hint="en",
+                    ),
+                    CandidateItem(
+                        source_id=source.id,
+                        title="Stale item",
+                        url="https://example.org/stale",
+                        published_at=stale,
+                        excerpt="Older privacy update",
+                        external_id="stale-1",
+                        lang_hint="en",
+                    ),
+                    CandidateItem(
+                        source_id=source.id,
+                        title="Undated archive item 2004-2005",
+                        url="https://example.org/archive/2004-2005/item",
+                        published_at=None,
+                        excerpt="Archive item",
+                        external_id="archive-1",
+                        lang_hint="en",
+                    ),
+                    CandidateItem(
+                        source_id=source.id,
+                        title="Undated item without year",
+                        url="https://example.org/archive/undated-item",
+                        published_at=None,
+                        excerpt="Undated item",
+                        external_id="undated-1",
+                        lang_hint="en",
+                    ),
+                ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db, service, _ = self._build_env(
+                root,
+                rss_metadata={"max_item_age_days": 30, "drop_undated_when_max_age": True},
+            )
+            service.fetcher = AgeGateFetcher()
+            service.run(trigger="test", source_id="rss_one")
+
+            rows = db.query_items(status="new", source="rss_one", sort_by="published_at", date_field="published_at")
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["title"], "Recent item")
 
     def test_migration_backfills_old_statuses_and_priorities(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -180,6 +304,64 @@ class IngestionAndAPITests(unittest.TestCase):
             self.assertEqual(statuses["Legacy In Review"], "shortlisted")
             self.assertEqual(priorities["Legacy Saved"], "p2")
             self.assertEqual(priorities["Legacy In Review"], "p1")
+
+    def test_migration_hides_old_undated_canada_items(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db, _, _ = self._build_env(root)
+
+            db.upsert_sources(
+                [
+                    SourceConfig(
+                        id="opc_canada",
+                        name="Office of the Privacy Commissioner of Canada",
+                        source_type=SourceType.RSS,
+                        cadence="daily",
+                        enabled=True,
+                        urls=["https://example.org/opc/rss.xml"],
+                        language_hint="en",
+                    )
+                ]
+            )
+
+            now_iso = utc_now_iso()
+            item_id = db.insert_item(
+                {
+                    "source_id": "opc_canada",
+                    "external_id": "old-canada-1",
+                    "canonical_url": "https://example.org/completed-contributions-program-projects/2004-2005/p_200405_08",
+                    "original_url": "https://example.org/completed-contributions-program-projects/2004-2005/p_200405_08",
+                    "title": "Legacy Canada Project 2004-2005",
+                    "normalized_title": "legacy canada project 20042005",
+                    "published_at": None,
+                    "published_date_bucket": None,
+                    "discovered_at": now_iso,
+                    "reviewed_at": None,
+                    "lang": "en",
+                    "excerpt": "Old archive entry",
+                    "excerpt_en": None,
+                    "body_text": None,
+                    "dedupe_key": "old-canada-1",
+                    "status": "new",
+                    "priority": None,
+                    "translation_provider": None,
+                    "llm_rank": None,
+                    "llm_rank_reason": None,
+                    "assist_summary": None,
+                    "assist_angle": None,
+                    "is_primary": 1,
+                    "primary_item_id": None,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                }
+            )
+
+            db.migrate_schema_and_data()
+            updated = db.get_item(item_id)
+            self.assertIsNotNone(updated)
+            self.assertEqual(updated["status"], "hidden")
+            self.assertEqual(updated["priority"], "p3")
+            self.assertIsNotNone(updated["published_at"])
 
     def test_ingest_and_ops_issue_lifecycle(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -15,6 +15,10 @@ TRACKING_PARAM_PREFIXES = (
     "source",
 )
 
+_YMD_PATTERN = re.compile(r"(?<!\d)(19\d{2}|20\d{2})[-_/](0?[1-9]|1[0-2])[-_/](0?[1-9]|[12]\d|3[01])(?!\d)")
+_YEAR_RANGE_PATTERN = re.compile(r"(?<!\d)(19\d{2}|20\d{2})\s*[-_/]\s*(19\d{2}|20\d{2})(?!\d)")
+_YEAR_PATTERN = re.compile(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)")
+
 
 
 def normalize_title(title: str) -> str:
@@ -71,6 +75,33 @@ def parse_datetime(value: str | None) -> datetime | None:
             continue
     return None
 
+
+def infer_datetime_from_texts(*values: str | None, allow_year_only: bool = True) -> datetime | None:
+    fragments = [value.strip() for value in values if isinstance(value, str) and value.strip()]
+    if not fragments:
+        return None
+    text = " ".join(fragments)
+
+    ymd_match = _YMD_PATTERN.search(text)
+    if ymd_match:
+        year, month, day = (int(part) for part in ymd_match.groups())
+        try:
+            return datetime(year, month, day, tzinfo=timezone.utc)
+        except ValueError:
+            pass
+
+    range_match = _YEAR_RANGE_PATTERN.search(text)
+    if range_match:
+        year = min(int(range_match.group(1)), int(range_match.group(2)))
+        return datetime(year, 1, 1, tzinfo=timezone.utc)
+
+    if allow_year_only:
+        max_year = datetime.now(timezone.utc).year + 1
+        for year_match in _YEAR_PATTERN.finditer(text):
+            year = int(year_match.group(1))
+            if 1900 <= year <= max_year:
+                return datetime(year, 1, 1, tzinfo=timezone.utc)
+    return None
 
 
 def published_date_bucket(published_at: str | None) -> str | None:

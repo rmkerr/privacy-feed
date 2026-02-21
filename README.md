@@ -88,5 +88,6 @@ Install cron entries (daily ingest + weekly digest):
 
 ## Notes
 - `sources.yaml` is JSON-compatible YAML for dependency-light parsing in this environment.
+- Per-source transport/ingest overrides can be set via `metadata`, e.g. `"metadata": {"tls_verify": false, "fetch_article_body": true, "fetch_article_body_max_age_days": 14}` (or set `tls_verify` to a CA bundle path string).
 - Translation is best-effort and gracefully skipped when `OPENAI_API_KEY` is missing.
 - HTTP-first scraper mode; blocked sources are marked `manual_review_required`.

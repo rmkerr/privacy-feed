@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import time
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable
@@ -10,6 +12,7 @@ from urllib.robotparser import RobotFileParser
 import feedparser
 import requests
 from bs4 import BeautifulSoup
+from urllib3.exceptions import InsecureRequestWarning
 
 from .config import Settings
 from .models import CandidateItem, SourceConfig
@@ -23,6 +26,9 @@ BLOCKING_SIGNATURES = [
     "bot detection",
 ]
 ROBOTS_FETCH_TIMEOUT_SECONDS = 10
+_TRUE_VALUES = {"1", "true", "yes", "on"}
+_FALSE_VALUES = {"0", "false", "no", "off"}
+logger = logging.getLogger(__name__)
 
 
 class FetchError(RuntimeError):
@@ -52,9 +58,26 @@ def parse_feed_content(feed_content: str, default_lang: str | None = None) -> li
         title = entry.get("title")
         if not link or not title:
             continue
-        published = entry.get("published") or entry.get("updated")
+        published = (
+            entry.get("published")
+            or entry.get("updated")
+            or entry.get("dc_date")
+            or entry.get("date")
+            or entry.get("created")
+        )
+        if not published:
+            for parsed_key in ("published_parsed", "updated_parsed", "created_parsed"):
+                parsed_value = entry.get(parsed_key)
+                if not parsed_value:
+                    continue
+                try:
+                    published = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", parsed_value)
+                except (TypeError, ValueError):
+                    published = None
+                if published:
+                    break
         excerpt = entry.get("summary") or entry.get("description")
-        external_id = entry.get("id") or link
+        external_id = entry.get("id") or entry.get("guid") or link
         lang = entry.get("language") or parsed.feed.get("language") or default_lang
         entries.append(
             FetchedFeedEntry(
@@ -84,6 +107,36 @@ class HTTPFetcher:
             return source.respect_robots
         return self.settings.respect_robots_default
 
+    @staticmethod
+    def _resolve_tls_verify(source: SourceConfig) -> bool | str:
+        raw = source.metadata.get("tls_verify")
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, str):
+            lowered = raw.strip().lower()
+            if lowered in _TRUE_VALUES:
+                return True
+            if lowered in _FALSE_VALUES:
+                return False
+            # Any other string is treated as a CA bundle file path.
+            return raw
+        return True
+
+    def _request(self, source: SourceConfig, url: str, headers: dict[str, str], timeout_seconds: int) -> requests.Response:
+        verify = self._resolve_tls_verify(source)
+        try:
+            if verify is False:
+                # Caller explicitly disabled TLS verification for this source.
+                # Suppress urllib3 warning noise for this deliberate configuration.
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", InsecureRequestWarning)
+                    return self._session.get(url, headers=headers, timeout=timeout_seconds, verify=verify)
+            return self._session.get(url, headers=headers, timeout=timeout_seconds, verify=verify)
+        except requests.exceptions.SSLError as exc:
+            raise FetchError(f"tls verification failed for {url}: {exc}") from exc
+        except requests.RequestException as exc:
+            raise FetchError(f"request failed for {url}: {exc}") from exc
+
     def _can_fetch(self, url: str, source: SourceConfig) -> bool:
         if not self._respect_robots(source):
             return True
@@ -98,7 +151,12 @@ class HTTPFetcher:
             try:
                 # RobotFileParser.read() uses urllib with no timeout, which can hang.
                 headers = {"User-Agent": self.settings.user_agent, "Accept": "text/plain,*/*"}
-                response = self._session.get(robots_url, headers=headers, timeout=ROBOTS_FETCH_TIMEOUT_SECONDS)
+                response = self._request(
+                    source,
+                    robots_url,
+                    headers=headers,
+                    timeout_seconds=ROBOTS_FETCH_TIMEOUT_SECONDS,
+                )
                 if response.status_code >= 400:
                     return True
                 parser.parse(response.text.splitlines())
@@ -121,7 +179,7 @@ class HTTPFetcher:
 
         self._wait_for_rate_limit(url)
         headers = {"User-Agent": self.settings.user_agent, "Accept": "text/html,application/xml,text/xml,*/*"}
-        response = self._session.get(url, headers=headers, timeout=timeout_seconds)
+        response = self._request(source, url, headers=headers, timeout_seconds=timeout_seconds)
 
         lowered = response.text.lower()
         if response.status_code in {403, 429} or any(sig in lowered for sig in BLOCKING_SIGNATURES):
@@ -136,18 +194,21 @@ class HTTPFetcher:
         for url in source.urls:
             content = self.fetch_text(source, url)
             entries = parse_feed_content(content, default_lang=source.language_hint)
+            logger.info("feed_fetched source=%s url=%s entries=%s", source.id, url, len(entries))
             for entry in entries:
+                entry_url = extract_absolute_url(url, entry.url)
                 candidates.append(
                     CandidateItem(
                         source_id=source.id,
                         title=entry.title,
-                        url=entry.url,
+                        url=entry_url,
                         excerpt=entry.excerpt,
                         published_at=entry.published_at,
                         external_id=entry.external_id,
                         lang_hint=entry.lang_hint,
                     )
                 )
+        logger.info("feed_candidates source=%s total=%s", source.id, len(candidates))
         return candidates
 
     def fetch_html_documents(self, source: SourceConfig) -> dict[str, str]:

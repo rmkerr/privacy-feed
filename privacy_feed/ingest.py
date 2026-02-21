@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.exc import IntegrityError
 
@@ -16,6 +16,7 @@ from .normalize import (
     canonicalize_url,
     compute_dedupe_key,
     detect_language,
+    infer_datetime_from_texts,
     normalize_title,
     parse_datetime,
     published_date_bucket,
@@ -26,6 +27,8 @@ from .translation import ExcerptTranslator
 
 
 logger = logging.getLogger(__name__)
+_TRUE_VALUES = {"1", "true", "yes", "on"}
+_FALSE_VALUES = {"0", "false", "no", "off"}
 
 
 @dataclass(slots=True)
@@ -240,12 +243,20 @@ class IngestionService:
             )
             return "duplicate"
 
-        published_iso = self._to_iso(candidate.published_at)
+        published_iso = self._resolve_published_iso(candidate)
+        if self._is_candidate_too_old(source, published_iso):
+            logger.info(
+                "candidate_skipped_max_age source=%s title=%s published_at=%s",
+                source.id,
+                candidate.title,
+                published_iso,
+            )
+            return "ignored"
         discovered_iso = utc_now_iso()
 
         excerpt = (candidate.excerpt or "").strip() or None
         body_text = candidate.body_text
-        if not body_text:
+        if not body_text and self._should_fetch_article_body(source, candidate):
             body_text = self.fetcher.fetch_article_body(source, candidate.url)
 
         lang = detect_language(excerpt or body_text or candidate.title, hint=candidate.lang_hint or source.language_hint)
@@ -301,6 +312,101 @@ class IngestionService:
                 primary_item_id=int(existing["id"]) if existing else None,
             )
             return "duplicate"
+
+    @staticmethod
+    def _should_fetch_article_body(source: SourceConfig, candidate: CandidateItem) -> bool:
+        raw = source.metadata.get("fetch_article_body")
+        if isinstance(raw, bool):
+            enabled = raw
+        if isinstance(raw, str):
+            lowered = raw.strip().lower()
+            if lowered in _TRUE_VALUES:
+                enabled = True
+            elif lowered in _FALSE_VALUES:
+                enabled = False
+            else:
+                enabled = True
+        elif not isinstance(raw, bool):
+            enabled = True
+
+        if not enabled:
+            return False
+
+        max_age_raw = source.metadata.get("fetch_article_body_max_age_days")
+        max_age_days = IngestionService._parse_non_negative_int(max_age_raw)
+        if max_age_days is None:
+            return True
+
+        published_dt = parse_datetime(candidate.published_at)
+        if not published_dt:
+            # When recency gating is enabled, skip undated/invalidly dated items.
+            return False
+
+        age = datetime.now(timezone.utc) - published_dt
+        if age.total_seconds() < 0:
+            return True
+        return age <= timedelta(days=max_age_days)
+
+    @staticmethod
+    def _parse_non_negative_int(value: object) -> int | None:
+        if isinstance(value, bool) or value is None:
+            return None
+        if isinstance(value, int):
+            return value if value >= 0 else None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                return None
+            try:
+                parsed = int(cleaned)
+            except ValueError:
+                return None
+            return parsed if parsed >= 0 else None
+        return None
+
+    @staticmethod
+    def _parse_bool(value: object, default: bool = False) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in _TRUE_VALUES:
+                return True
+            if lowered in _FALSE_VALUES:
+                return False
+        return default
+
+    def _resolve_published_iso(self, candidate: CandidateItem) -> str | None:
+        published_iso = self._to_iso(candidate.published_at)
+        if published_iso:
+            return published_iso
+        inferred = infer_datetime_from_texts(
+            candidate.published_at,
+            candidate.url,
+            candidate.title,
+            candidate.excerpt,
+            allow_year_only=False,
+        )
+        if not inferred:
+            return None
+        return inferred.astimezone(timezone.utc).isoformat()
+
+    def _is_candidate_too_old(self, source: SourceConfig, published_iso: str | None) -> bool:
+        max_age_days = self._parse_non_negative_int(source.metadata.get("max_item_age_days"))
+        if max_age_days is None:
+            return False
+
+        if not published_iso:
+            return self._parse_bool(source.metadata.get("drop_undated_when_max_age"), default=False)
+
+        published_dt = parse_datetime(published_iso)
+        if not published_dt:
+            return self._parse_bool(source.metadata.get("drop_undated_when_max_age"), default=False)
+
+        age = datetime.now(timezone.utc) - published_dt
+        if age.total_seconds() < 0:
+            return False
+        return age > timedelta(days=max_age_days)
 
     @staticmethod
     def _to_iso(value: str | None) -> str | None:

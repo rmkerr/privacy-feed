@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -36,6 +36,7 @@ from .models import (
     SourceIssueSeverity,
     SourceIssueState,
 )
+from .normalize import infer_datetime_from_texts, parse_datetime
 
 
 class Base(DeclarativeBase):
@@ -273,6 +274,8 @@ class Database:
             )
 
             self._backfill_item_workflow(session)
+            self._backfill_opc_canada_published_at(session)
+            self._hide_stale_opc_canada_items(session, max_age_days=30)
 
     def _column_names(self, session: Session, table_name: str) -> set[str]:
         rows = session.execute(text(f"PRAGMA table_info({table_name})")).mappings().all()
@@ -321,6 +324,64 @@ class Database:
             ),
             {"new_status": ItemStatus.NEW.value},
         )
+
+    def _backfill_opc_canada_published_at(self, session: Session) -> None:
+        rows = session.execute(
+            select(Item).where(
+                Item.source_id == "opc_canada",
+                or_(Item.published_at.is_(None), Item.published_at == ""),
+            )
+        ).scalars().all()
+        now_iso = utc_now_iso()
+        for item in rows:
+            inferred_dt = infer_datetime_from_texts(
+                item.published_at,
+                item.canonical_url,
+                item.original_url,
+                item.title,
+                item.excerpt,
+            )
+            if not inferred_dt:
+                continue
+            item.published_at = inferred_dt.astimezone(timezone.utc).isoformat()
+            item.published_date_bucket = inferred_dt.date().isoformat()
+            item.updated_at = now_iso
+
+    def _hide_stale_opc_canada_items(self, session: Session, max_age_days: int) -> None:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
+        rows = session.execute(
+            select(Item).where(
+                Item.source_id == "opc_canada",
+                Item.status == ItemStatus.NEW.value,
+            )
+        ).scalars().all()
+
+        now_iso = utc_now_iso()
+
+        def _hide(item: Item) -> None:
+            item.status = ItemStatus.HIDDEN.value
+            item.priority = item.priority or ItemPriority.P3.value
+            item.reviewed_at = item.reviewed_at or now_iso
+            item.updated_at = now_iso
+
+        for item in rows:
+            published_dt = parse_datetime(item.published_at)
+            if not published_dt:
+                published_dt = infer_datetime_from_texts(
+                    item.published_at,
+                    item.canonical_url,
+                    item.original_url,
+                    item.title,
+                    item.excerpt,
+                )
+                if published_dt:
+                    item.published_at = published_dt.astimezone(timezone.utc).isoformat()
+                    item.published_date_bucket = published_dt.date().isoformat()
+            if not published_dt:
+                _hide(item)
+                continue
+            if published_dt < cutoff:
+                _hide(item)
 
     def upsert_sources(self, source_configs: Iterable[SourceConfig]) -> None:
         timestamp = utc_now_iso()

@@ -83,7 +83,14 @@
         "https://www.priv.gc.ca/en/rss/sc/",
         "https://www.priv.gc.ca/en/rss/pr/"
       ],
-      "language_hint": "en"
+      "language_hint": "en",
+      "metadata": {
+        "tls_verify": false,
+        "fetch_article_body": true,
+        "fetch_article_body_max_age_days": 30,
+        "max_item_age_days": 30,
+        "drop_undated_when_max_age": true
+      }
     },
     {
       "id": "ftc",
