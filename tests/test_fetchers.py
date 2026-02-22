@@ -11,14 +11,14 @@ from privacy_feed.fetchers import FetchError, HTTPFetcher, parse_feed_content
 from privacy_feed.models import SourceConfig, SourceType
 
 
-def _settings() -> Settings:
+def _settings(respect_robots_default: bool = False) -> Settings:
     return Settings(
         database_path=Path("./data/test.db"),
         sources_path=Path("./sources.yaml"),
         log_level="INFO",
         user_agent="privacy-feed-test",
         rate_limit_per_domain_seconds=0,
-        respect_robots_default=False,
+        respect_robots_default=respect_robots_default,
         translation_enabled=False,
         translation_model="gpt-4o-mini",
         assist_model="gpt-4o-mini",
@@ -29,7 +29,10 @@ def _settings() -> Settings:
     )
 
 
-def _source(metadata: dict[str, object] | None = None) -> SourceConfig:
+def _source(
+    metadata: dict[str, object] | None = None,
+    respect_robots: bool | None = None,
+) -> SourceConfig:
     return SourceConfig(
         id="test-source",
         name="Test Source",
@@ -37,6 +40,7 @@ def _source(metadata: dict[str, object] | None = None) -> SourceConfig:
         cadence="daily",
         enabled=True,
         urls=["https://example.org/feed.xml"],
+        respect_robots=respect_robots,
         metadata=metadata or {},
     )
 
@@ -90,6 +94,18 @@ class FetcherTLSTests(unittest.TestCase):
         body = fetcher.fetch_article_body(source, "https://example.org/post/1")
 
         self.assertIsNone(body)
+
+
+class FetcherRobotsTests(unittest.TestCase):
+    def test_source_can_disable_robots_when_global_default_enabled(self):
+        fetcher = HTTPFetcher(_settings(respect_robots_default=True))
+        source = _source(respect_robots=False)
+
+        fetcher._request = MagicMock(side_effect=AssertionError("robots should not be fetched"))
+        can_fetch = fetcher._can_fetch("https://example.org/feed.xml", source)
+
+        self.assertTrue(can_fetch)
+        fetcher._request.assert_not_called()
 
 
 class FeedParsingTests(unittest.TestCase):

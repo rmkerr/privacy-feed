@@ -51,6 +51,7 @@
       "source_type": "rss",
       "cadence": "daily",
       "enabled": true,
+      "respect_robots": false,
       "urls": [
         "https://www.bfdi.bund.de/SiteGlobals/Functions/RSSFeed/Allgemein/rssnewsfeed.xml?nn=418942"
       ],
@@ -131,6 +132,17 @@
         "https://www.gov.br/anpd/RSS"
       ],
       "language_hint": "pt"
+    },
+    {
+      "id": "acm_tops",
+      "name": "ACM Transactions on Privacy and Security",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://dl.acm.org/action/showFeed?type=etoc&feed=rss&jc=tops"
+      ],
+      "language_hint": "en"
     },
     {
       "id": "cppa",

@@ -1,0 +1,109 @@
+Metadata-Version: 2.4
+Name: privacy-feed
+Version: 0.1.0
+Summary: Privacy Feed Monitor v1
+Requires-Python: >=3.12
+Description-Content-Type: text/markdown
+Requires-Dist: fastapi>=0.110
+Requires-Dist: uvicorn[standard]>=0.30
+Requires-Dist: sqlalchemy>=2.0
+Requires-Dist: pydantic>=2.7
+Requires-Dist: python-dotenv>=1.0
+Requires-Dist: requests>=2.31
+Requires-Dist: feedparser>=6.0
+Requires-Dist: beautifulsoup4>=4.12
+Requires-Dist: jinja2>=3.1
+
+# Privacy Feed Monitor v1
+
+Local single-user scraper + review UI for privacy/news monitoring.
+
+## Features
+- FastAPI web/API layer with Jinja-rendered review pages
+- SQLAlchemy-backed SQLite persistence
+- Ingestion pipeline: `SourceRegistry -> Fetcher (rss/html) -> Normalizer -> Dedupe -> Persist`
+- Source coverage from `sources.yaml` (10 feed-first + CPPA + Ireland DPC custom HTML adapters)
+- Dedupe by canonical URL and normalized-title date bucket
+- Source health tracking (`healthy`, `degraded`, `manual_review_required`)
+- Review queue UI with editorial states (`new`, `triaged`, `shortlisted`, `story_idea`, `published`, `hidden`, `archived`)
+- Required priority workflow (`p0`-`p3`) when items leave `new`
+- Theme/custom tags, notes, optional AI assist (summary + angle)
+- Daily brief generation (in-app + markdown export)
+- Ops queue for source issues (`open`, `snoozed`, `resolved`) with severity + notes
+- Excerpt translation hook via OpenAI API
+- LLM ranking schema/hooks scaffolded but disabled by default
+
+## Setup
+1. Create venv and install dependencies (if network access available):
+   ```bash
+   pip install -e .
+   ```
+2. Copy env file:
+   ```bash
+   cp .env.example .env
+   ```
+3. Initialize DB and source registry:
+   ```bash
+   ./privacy-feed init-db
+   ```
+
+## CLI
+- Initialize database:
+  ```bash
+  ./privacy-feed init-db
+  ```
+- Apply migrations for existing DBs:
+  ```bash
+  ./privacy-feed migrate
+  ```
+- Run all sources:
+  ```bash
+  ./privacy-feed run --all
+  ```
+- Run one source:
+  ```bash
+  ./privacy-feed run --source ftc
+  ```
+- Reprocess sources requiring manual review:
+  ```bash
+  ./privacy-feed run --failed-only
+  ```
+- Export digest:
+  ```bash
+  ./privacy-feed export digest --period daily --date 2026-02-19 --out ./exports/daily-2026-02-19.md
+  ```
+- Serve web UI:
+  ```bash
+  ./privacy-feed serve --host 127.0.0.1 --port 8080
+  ```
+
+## Web UI
+- Review queue: `/review` (and `/inbox` redirects here)
+- Daily briefs: `/briefs`
+- Ops queue: `/ops`
+- Source health: `/sources`
+- `/exports` redirects to `/briefs`
+
+## API
+- `GET /healthz`
+- `GET /api/items?status=&source=&tag=&theme_tag=&priority=&from=&to=&q=`
+- `PATCH /api/items/{id}`
+- `POST /api/items/{id}/assist`
+- `GET /api/sources`
+- `GET /api/sources/health`
+- `GET /api/ops/issues?state=`
+- `PATCH /api/ops/issues/{id}`
+- `POST /api/runs/manual`
+- `GET /api/briefs/daily?date=YYYY-MM-DD`
+
+## Scheduling
+Install cron entries (daily ingest + weekly digest):
+```bash
+./scripts/install_cron.sh
+```
+
+## Notes
+- `sources.yaml` is JSON-compatible YAML for dependency-light parsing in this environment.
+- Per-source transport/ingest overrides can be set via `metadata`, e.g. `"metadata": {"tls_verify": false, "fetch_article_body": true, "fetch_article_body_max_age_days": 14}` (or set `tls_verify` to a CA bundle path string).
+- Translation is best-effort and gracefully skipped when `OPENAI_API_KEY` is missing.
+- HTTP-first scraper mode; blocked sources are marked `manual_review_required`.

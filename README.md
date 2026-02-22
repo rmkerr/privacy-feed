@@ -6,7 +6,7 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - FastAPI web/API layer with Jinja-rendered review pages
 - SQLAlchemy-backed SQLite persistence
 - Ingestion pipeline: `SourceRegistry -> Fetcher (rss/html) -> Normalizer -> Dedupe -> Persist`
-- Source coverage from `sources.yaml` (10 feed-first + CPPA + Ireland DPC custom HTML adapters)
+- Source coverage from `sources.yaml` (11 feed-first + CPPA + Ireland DPC custom HTML adapters)
 - Dedupe by canonical URL and normalized-title date bucket
 - Source health tracking (`healthy`, `degraded`, `manual_review_required`)
 - Review queue UI with editorial states (`new`, `triaged`, `shortlisted`, `story_idea`, `published`, `hidden`, `archived`)
