@@ -285,7 +285,6 @@ class IngestionService:
             "body_text": body_text,
             "dedupe_key": dedupe_key,
             "status": "new",
-            "priority": None,
             "translation_provider": translation_provider,
             "llm_rank": ranking.rank,
             "llm_rank_reason": ranking.reason,

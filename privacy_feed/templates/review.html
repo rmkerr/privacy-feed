@@ -76,15 +76,6 @@
           </select>
         </label>
 
-        <label>Priority
-          <select name="priority" data-priority-input>
-            <option value="">Select priority</option>
-            {% for priority in priorities %}
-            <option value="{{ priority }}" {% if priority == selected_item.priority %}selected{% endif %}>{{ priority|upper }}</option>
-            {% endfor %}
-          </select>
-        </label>
-
         <fieldset>
           <legend>Theme Tags</legend>
           <div class="tag-grid">
@@ -106,6 +97,7 @@
         </label>
 
         <div class="button-row">
+          <button type="button" class="danger-button" data-hide-next-btn>Hide + Next</button>
           <button type="button" data-assist-btn>Generate Assist</button>
           <button type="submit" data-submit-mode="save">Save</button>
           <button type="submit" data-submit-mode="save_next">Save + Next</button>
@@ -157,6 +149,7 @@
   const queueList = root.querySelector("[data-queue-list]");
   const queueCountEl = document.querySelector("[data-queue-remaining]");
   const assistButton = root.querySelector("[data-assist-btn]");
+  const hideNextButton = root.querySelector("[data-hide-next-btn]");
   const errorEl = root.querySelector("[data-review-error]");
   const notesList = root.querySelector("[data-notes-list]");
 
@@ -272,20 +265,13 @@
   const submitReview = async (mode) => {
     const itemId = getCurrentId();
     const statusInput = form.querySelector("[data-status-input]");
-    const priorityInput = form.querySelector("[data-priority-input]");
     const tagsInput = form.querySelector("[data-tags-input]");
     const noteInput = form.querySelector("[data-note-input]");
 
     const nextStatus = (statusInput?.value || "").trim();
-    const nextPriority = (priorityInput?.value || "").trim();
-    if (nextStatus !== "new" && !nextPriority) {
-      setError("Priority is required when leaving new.");
-      return;
-    }
 
     const payload = {
       status: nextStatus || null,
-      priority: nextPriority || null,
       tags: parseTags(tagsInput?.value || ""),
       theme_tags: getThemeTags(),
       note_append: (noteInput?.value || "").trim() || null,
@@ -343,6 +329,39 @@
     }
   };
 
+  const hideAndNext = async () => {
+    const itemId = getCurrentId();
+    setError("");
+    const buttons = form.querySelectorAll("button");
+    buttons.forEach((button) => { button.disabled = true; });
+
+    try {
+      const response = await fetch(`/api/items/${itemId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "hidden" }),
+      });
+      if (!response.ok) {
+        const details = await response.json().catch(() => ({}));
+        const message = details?.detail || "Could not hide item.";
+        throw new Error(message);
+      }
+
+      const nextIdBeforeQueueUpdate = findNextId();
+      removeCurrentFromQueue();
+      const fallbackNextId = findNextId();
+      const targetId =
+        nextIdBeforeQueueUpdate && nextIdBeforeQueueUpdate !== itemId
+          ? nextIdBeforeQueueUpdate
+          : fallbackNextId;
+      navigateTo(targetId);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not hide item.");
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  };
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const submitter = event.submitter;
@@ -378,6 +397,12 @@
       } finally {
         assistButton.disabled = false;
       }
+    });
+  }
+
+  if (hideNextButton) {
+    hideNextButton.addEventListener("click", () => {
+      void hideAndNext();
     });
   }
 

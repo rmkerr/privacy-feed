@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING
 
-from .models import ItemPriority, ItemStatus
+from .models import ItemStatus
 
 if TYPE_CHECKING:
     from .db import Database
@@ -106,26 +106,17 @@ def build_brief(
     rows = db.list_items_for_brief(start_iso, end_iso)
 
     sections = {
-        "p0": _section_template("p0", "Urgent (P0)"),
-        "p1": _section_template("p1", "High Priority (P1)"),
-        "p2": _section_template("p2", "Medium Priority (P2)"),
-        "story_idea": _section_template("story_idea", "Story Ideas"),
+        "featured": _section_template("featured", "Featured"),
+        "linkable": _section_template("linkable", "Linkable"),
     }
 
     for row in rows:
-        if row["status"] == ItemStatus.STORY_IDEA.value:
-            sections["story_idea"]["items"].append(row)
-            continue
+        if row["status"] == ItemStatus.FEATURED.value:
+            sections["featured"]["items"].append(row)
+        elif row["status"] == ItemStatus.LINKABLE.value:
+            sections["linkable"]["items"].append(row)
 
-        priority = row.get("priority")
-        if priority == ItemPriority.P0.value:
-            sections["p0"]["items"].append(row)
-        elif priority == ItemPriority.P1.value:
-            sections["p1"]["items"].append(row)
-        elif priority == ItemPriority.P2.value:
-            sections["p2"]["items"].append(row)
-
-    ordered_sections = [sections["p0"], sections["p1"], sections["p2"], sections["story_idea"]]
+    ordered_sections = [sections["featured"], sections["linkable"]]
 
     markdown_lines: list[str] = []
     markdown_lines.append(f"# {context['heading']}")

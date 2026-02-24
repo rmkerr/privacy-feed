@@ -9,13 +9,13 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from .briefs import build_brief, build_daily_brief
 from .config import Settings, load_settings
 from .db import Database
 from .ingest import IngestionService
-from .models import ItemPriority, ItemStatus, SourceIssueSeverity, SourceIssueState
+from .models import ItemStatus, SourceIssueSeverity, SourceIssueState
 from .translation import ReviewAssistant
 
 
@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 
 
 VALID_STATUSES = {status_value.value for status_value in ItemStatus}
-VALID_PRIORITIES = {priority.value for priority in ItemPriority}
 VALID_ISSUE_STATES = {state_value.value for state_value in SourceIssueState}
 VALID_ISSUE_SEVERITIES = {severity_value.value for severity_value in SourceIssueSeverity}
 
@@ -42,8 +41,9 @@ THEME_TAXONOMY = [
 
 
 class PatchItemPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     status: str | None = None
-    priority: str | None = None
     tags: list[str] | None = None
     theme_tags: list[str] | None = None
     note_append: str | None = None
@@ -114,15 +114,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         if status_value and status_value not in VALID_STATUSES:
             raise HTTPException(status_code=400, detail="invalid status")
-        if priority and priority not in VALID_PRIORITIES:
-            raise HTTPException(status_code=400, detail="invalid priority")
+        if priority is not None:
+            raise HTTPException(status_code=400, detail="priority filter is no longer supported")
 
         rows = db.query_items(
             status=status_value,
             source=source,
             tag=tag,
             theme_tag=theme_tag,
-            priority=priority,
             from_date=from_date,
             to_date=to_date,
             q=q,
@@ -141,8 +140,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def api_patch_item(item_id: int, payload: PatchItemPayload):
         if payload.status and payload.status not in VALID_STATUSES:
             raise HTTPException(status_code=400, detail="invalid status")
-        if payload.priority and payload.priority not in VALID_PRIORITIES:
-            raise HTTPException(status_code=400, detail="invalid priority")
         invalid_theme_tags = sorted({t for t in (payload.theme_tags or []) if t not in THEME_TAXONOMY})
         if invalid_theme_tags:
             raise HTTPException(status_code=400, detail=f"invalid theme tags: {', '.join(invalid_theme_tags)}")
@@ -151,16 +148,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not item:
             raise HTTPException(status_code=404, detail="item not found")
 
-        next_status = payload.status if payload.status is not None else item["status"]
-        next_priority = payload.priority if payload.priority is not None else item.get("priority")
-        if next_status != ItemStatus.NEW.value and not next_priority:
-            raise HTTPException(status_code=422, detail="priority is required when leaving new")
-
         try:
             updated = db.set_item_review(
                 item_id=item_id,
                 status=payload.status,
-                priority=payload.priority,
                 tags=payload.tags,
                 theme_tags=payload.theme_tags,
                 note_append=payload.note_append,
@@ -324,18 +315,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "queue_total": len(queue_items),
                 "statuses": [
                     ItemStatus.NEW.value,
-                    ItemStatus.TRIAGED.value,
-                    ItemStatus.SHORTLISTED.value,
-                    ItemStatus.STORY_IDEA.value,
-                    ItemStatus.PUBLISHED.value,
+                    ItemStatus.FEATURED.value,
+                    ItemStatus.LINKABLE.value,
                     ItemStatus.HIDDEN.value,
-                    ItemStatus.ARCHIVED.value,
-                ],
-                "priorities": [
-                    ItemPriority.P0.value,
-                    ItemPriority.P1.value,
-                    ItemPriority.P2.value,
-                    ItemPriority.P3.value,
                 ],
                 "theme_taxonomy": THEME_TAXONOMY,
             },

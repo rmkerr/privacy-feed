@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -222,7 +223,7 @@ class IngestionAndAPITests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["title"], "Recent item")
 
-    def test_migration_backfills_old_statuses_and_priorities(self):
+    def test_migration_remaps_legacy_statuses_drops_priority_and_preserves_tags(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             db, _, _ = self._build_env(root)
@@ -256,7 +257,6 @@ class IngestionAndAPITests(unittest.TestCase):
                 "excerpt_en": None,
                 "body_text": None,
                 "dedupe_key": "k",
-                "priority": None,
                 "translation_provider": None,
                 "llm_rank": None,
                 "llm_rank_reason": None,
@@ -292,18 +292,43 @@ class IngestionAndAPITests(unittest.TestCase):
                     "status": "in_review",
                 }
             )
+            third = dict(payload_base)
+            third.update(
+                {
+                    "external_id": "legacy-3",
+                    "canonical_url": "https://example.org/legacy-3",
+                    "original_url": "https://example.org/legacy-3",
+                    "title": "Legacy Unknown",
+                    "normalized_title": "legacy unknown",
+                    "dedupe_key": "legacy-3",
+                    "status": "forgotten",
+                }
+            )
 
-            db.insert_item(first)
+            first_id = db.insert_item(first)
             db.insert_item(second)
+            db.insert_item(third)
+            db.set_item_review(
+                item_id=first_id,
+                status=None,
+                tags=["forgotten"],
+                theme_tags=["enforcement"],
+                note_append=None,
+            )
 
             db.migrate_schema_and_data()
             rows = db.query_items(sort_by="discovered_at")
             statuses = {row["title"]: row["status"] for row in rows}
-            priorities = {row["title"]: row.get("priority") for row in rows}
-            self.assertEqual(statuses["Legacy Saved"], "triaged")
-            self.assertEqual(statuses["Legacy In Review"], "shortlisted")
-            self.assertEqual(priorities["Legacy Saved"], "p2")
-            self.assertEqual(priorities["Legacy In Review"], "p1")
+            self.assertEqual(statuses["Legacy Saved"], "linkable")
+            self.assertEqual(statuses["Legacy In Review"], "linkable")
+            self.assertEqual(statuses["Legacy Unknown"], "linkable")
+            self.assertEqual(db.get_item_tags(first_id), ["forgotten"])
+            self.assertEqual(db.get_item_theme_tags(first_id), ["enforcement"])
+
+            with sqlite3.connect(root / "data.db") as connection:
+                column_rows = connection.execute("PRAGMA table_info(items)").fetchall()
+            column_names = {row[1] for row in column_rows}
+            self.assertNotIn("priority", column_names)
 
     def test_migration_hides_old_undated_canada_items(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -343,7 +368,6 @@ class IngestionAndAPITests(unittest.TestCase):
                     "body_text": None,
                     "dedupe_key": "old-canada-1",
                     "status": "new",
-                    "priority": None,
                     "translation_provider": None,
                     "llm_rank": None,
                     "llm_rank_reason": None,
@@ -360,7 +384,6 @@ class IngestionAndAPITests(unittest.TestCase):
             updated = db.get_item(item_id)
             self.assertIsNotNone(updated)
             self.assertEqual(updated["status"], "hidden")
-            self.assertEqual(updated["priority"], "p3")
             self.assertIsNotNone(updated["published_at"])
 
     def test_ingest_and_ops_issue_lifecycle(self):
@@ -397,7 +420,7 @@ class IngestionAndAPITests(unittest.TestCase):
             self.assertEqual(len(open_issues), 0)
             self.assertGreaterEqual(len(resolved_issues), 1)
 
-    def test_review_api_requires_priority_when_leaving_new(self):
+    def test_review_api_rejects_priority_and_updates_without_it(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             _, service, client = self._build_env(root)
@@ -408,17 +431,16 @@ class IngestionAndAPITests(unittest.TestCase):
             self.assertEqual(items_resp.status_code, 200)
             item_id = items_resp.json()["items"][0]["id"]
 
-            missing_priority = client.patch(
+            rejected_priority = client.patch(
                 f"/api/items/{item_id}",
-                json={"status": "triaged"},
+                json={"status": "linkable", "priority": "p1"},
             )
-            self.assertEqual(missing_priority.status_code, 422)
+            self.assertEqual(rejected_priority.status_code, 422)
 
             valid_update = client.patch(
                 f"/api/items/{item_id}",
                 json={
-                    "status": "triaged",
-                    "priority": "p1",
+                    "status": "linkable",
                     "theme_tags": ["enforcement", "ai"],
                     "tags": ["europe", "consent"],
                     "note_append": "Potential cross-border enforcement angle.",
@@ -426,11 +448,21 @@ class IngestionAndAPITests(unittest.TestCase):
             )
             self.assertEqual(valid_update.status_code, 200)
             payload = valid_update.json()["item"]
-            self.assertEqual(payload["status"], "triaged")
-            self.assertEqual(payload["priority"], "p1")
+            self.assertEqual(payload["status"], "linkable")
+            self.assertNotIn("priority", payload)
             self.assertEqual(payload["theme_tags"], ["ai", "enforcement"])
             self.assertIn("europe", payload["tags"])
             self.assertEqual(payload["notes"][0]["note"], "Potential cross-border enforcement angle.")
+
+    def test_items_api_rejects_priority_filter(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            _, service, client = self._build_env(root)
+            service.fetcher = FakeFetcher()
+            service.run(trigger="test")
+
+            response = client.get("/api/items?priority=p1")
+            self.assertEqual(response.status_code, 400)
 
     def test_queue_count_decrements_after_review_update(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -444,7 +476,7 @@ class IngestionAndAPITests(unittest.TestCase):
 
             response = client.patch(
                 f"/api/items/{item_id}",
-                json={"status": "shortlisted", "priority": "p1"},
+                json={"status": "linkable"},
             )
             self.assertEqual(response.status_code, 200)
 
@@ -478,7 +510,6 @@ class IngestionAndAPITests(unittest.TestCase):
                     "body_text": None,
                     "dedupe_key": "old-item-1",
                     "status": "new",
-                    "priority": None,
                     "translation_provider": None,
                     "llm_rank": None,
                     "llm_rank_reason": None,
@@ -512,15 +543,15 @@ class IngestionAndAPITests(unittest.TestCase):
 
             promote = client.patch(
                 f"/api/items/{first_item_id}",
-                json={"status": "story_idea", "priority": "p1"},
+                json={"status": "featured"},
             )
             self.assertEqual(promote.status_code, 200)
 
-            hide = client.patch(
+            linkable = client.patch(
                 f"/api/items/{second_item_id}",
-                json={"status": "hidden", "priority": "p3"},
+                json={"status": "linkable"},
             )
-            self.assertEqual(hide.status_code, 200)
+            self.assertEqual(linkable.status_code, 200)
 
             weekly_resp = client.get("/api/briefs")
             self.assertEqual(weekly_resp.status_code, 200)
@@ -536,7 +567,8 @@ class IngestionAndAPITests(unittest.TestCase):
             brief_resp = client.get(f"/api/briefs/daily?date={today}")
             self.assertEqual(brief_resp.status_code, 200)
             markdown = brief_resp.json()["markdown"]
-            self.assertIn("Story Ideas", markdown)
+            self.assertIn("Featured", markdown)
+            self.assertIn("Linkable", markdown)
 
             assist_resp = client.post(f"/api/items/{first_item_id}/assist")
             self.assertEqual(assist_resp.status_code, 200)

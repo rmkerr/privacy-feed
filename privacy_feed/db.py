@@ -15,7 +15,6 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    case,
     create_engine,
     delete,
     desc,
@@ -28,7 +27,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from .models import (
-    ItemPriority,
     ItemStatus,
     RunStatus,
     SourceConfig,
@@ -88,7 +86,6 @@ class Item(Base):
         Index("idx_items_status_discovered", "status", "discovered_at"),
         Index("idx_items_published_at", "published_at"),
         Index("idx_items_dedupe_key", "dedupe_key"),
-        Index("idx_items_priority_status", "priority", "status"),
         Index("idx_items_normalized_bucket_source", "source_id", "normalized_title", "published_date_bucket"),
     )
 
@@ -109,7 +106,6 @@ class Item(Base):
     body_text: Mapped[str | None] = mapped_column(Text)
     dedupe_key: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default=ItemStatus.NEW.value)
-    priority: Mapped[str | None] = mapped_column(String)
     translation_provider: Mapped[str | None] = mapped_column(String)
     llm_rank: Mapped[float | None] = mapped_column(Float)
     llm_rank_reason: Mapped[str | None] = mapped_column(Text)
@@ -214,14 +210,6 @@ class TranslationCache(Base):
     created_at: Mapped[str] = mapped_column(String, nullable=False)
 
 
-PRIORITY_ORDER = {
-    ItemPriority.P0.value: 0,
-    ItemPriority.P1.value: 1,
-    ItemPriority.P2.value: 2,
-    ItemPriority.P3.value: 3,
-}
-
-
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -263,17 +251,10 @@ class Database:
     def migrate_schema_and_data(self) -> None:
         with self.session() as session:
             self._add_column_if_missing(session, "items", "reviewed_at", "TEXT")
-            self._add_column_if_missing(session, "items", "priority", "TEXT")
             self._add_column_if_missing(session, "items", "assist_summary", "TEXT")
             self._add_column_if_missing(session, "items", "assist_angle", "TEXT")
-
-            session.execute(
-                text(
-                    "CREATE INDEX IF NOT EXISTS idx_items_priority_status ON items(priority, status)"
-                )
-            )
-
-            self._backfill_item_workflow(session)
+            self._migrate_item_statuses(session)
+            self._drop_priority_column_if_present(session)
             self._backfill_opc_canada_published_at(session)
             self._hide_stale_opc_canada_items(session, max_age_days=30)
 
@@ -287,10 +268,15 @@ class Database:
             return
         session.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_sql_type}"))
 
-    def _backfill_item_workflow(self, session: Session) -> None:
+    def _migrate_item_statuses(self, session: Session) -> None:
         status_map = {
-            "saved": ItemStatus.TRIAGED.value,
-            "in_review": ItemStatus.SHORTLISTED.value,
+            "saved": ItemStatus.LINKABLE.value,
+            "in_review": ItemStatus.LINKABLE.value,
+            "triaged": ItemStatus.LINKABLE.value,
+            "shortlisted": ItemStatus.LINKABLE.value,
+            "story_idea": ItemStatus.LINKABLE.value,
+            "published": ItemStatus.FEATURED.value,
+            "archived": ItemStatus.HIDDEN.value,
         }
         for old_status, new_status in status_map.items():
             session.execute(
@@ -298,23 +284,20 @@ class Database:
                 {"new_status": new_status, "old_status": old_status},
             )
 
-        backfill_priorities = {
-            ItemStatus.TRIAGED.value: ItemPriority.P2.value,
-            ItemStatus.SHORTLISTED.value: ItemPriority.P1.value,
-            ItemStatus.STORY_IDEA.value: ItemPriority.P1.value,
-            ItemStatus.PUBLISHED.value: ItemPriority.P0.value,
-            ItemStatus.HIDDEN.value: ItemPriority.P3.value,
-            ItemStatus.ARCHIVED.value: ItemPriority.P3.value,
-        }
-        for status_value, priority_value in backfill_priorities.items():
-            session.execute(
-                text(
-                    "UPDATE items "
-                    "SET priority = :priority "
-                    "WHERE status = :status AND (priority IS NULL OR priority = '')"
-                ),
-                {"priority": priority_value, "status": status_value},
-            )
+        session.execute(
+            text(
+                "UPDATE items "
+                "SET status = :linkable "
+                "WHERE status IS NULL OR status NOT IN (:new_status, :hidden_status, :featured_status, :linkable_status)"
+            ),
+            {
+                "linkable": ItemStatus.LINKABLE.value,
+                "new_status": ItemStatus.NEW.value,
+                "hidden_status": ItemStatus.HIDDEN.value,
+                "featured_status": ItemStatus.FEATURED.value,
+                "linkable_status": ItemStatus.LINKABLE.value,
+            },
+        )
 
         session.execute(
             text(
@@ -324,6 +307,21 @@ class Database:
             ),
             {"new_status": ItemStatus.NEW.value},
         )
+        session.execute(
+            text(
+                "UPDATE items "
+                "SET reviewed_at = NULL "
+                "WHERE status = :new_status"
+            ),
+            {"new_status": ItemStatus.NEW.value},
+        )
+
+    def _drop_priority_column_if_present(self, session: Session) -> None:
+        columns = self._column_names(session, "items")
+        if "priority" not in columns:
+            return
+        session.execute(text("DROP INDEX IF EXISTS idx_items_priority_status"))
+        session.execute(text("ALTER TABLE items DROP COLUMN priority"))
 
     def _backfill_opc_canada_published_at(self, session: Session) -> None:
         rows = session.execute(
@@ -360,7 +358,6 @@ class Database:
 
         def _hide(item: Item) -> None:
             item.status = ItemStatus.HIDDEN.value
-            item.priority = item.priority or ItemPriority.P3.value
             item.reviewed_at = item.reviewed_at or now_iso
             item.updated_at = now_iso
 
@@ -630,7 +627,6 @@ class Database:
         source: str | None = None,
         tag: str | None = None,
         theme_tag: str | None = None,
-        priority: str | None = None,
         from_date: str | None = None,
         to_date: str | None = None,
         q: str | None = None,
@@ -638,7 +634,7 @@ class Database:
         date_field: str = "discovered_at",
         limit: int = 500,
     ) -> list[dict[str, Any]]:
-        allowed_sort = {"discovered_at", "published_at", "priority"}
+        allowed_sort = {"discovered_at", "published_at"}
         if sort_by not in allowed_sort:
             sort_by = "published_at"
         allowed_date_fields = {"discovered_at", "published_at"}
@@ -664,8 +660,6 @@ class Database:
                 query = query.where(Item.status == status)
             if source:
                 query = query.where(Item.source_id == source)
-            if priority:
-                query = query.where(Item.priority == priority)
             if from_date:
                 query = query.where(date_expr >= from_date)
             if to_date:
@@ -684,16 +678,6 @@ class Database:
             if sort_by == "published_at":
                 published_sort = func.coalesce(Item.published_at, Item.discovered_at)
                 query = query.order_by(desc(published_sort), desc(Item.id))
-            elif sort_by == "priority":
-                priority_rank = case(
-                    (Item.priority == ItemPriority.P0.value, PRIORITY_ORDER[ItemPriority.P0.value]),
-                    (Item.priority == ItemPriority.P1.value, PRIORITY_ORDER[ItemPriority.P1.value]),
-                    (Item.priority == ItemPriority.P2.value, PRIORITY_ORDER[ItemPriority.P2.value]),
-                    (Item.priority == ItemPriority.P3.value, PRIORITY_ORDER[ItemPriority.P3.value]),
-                    else_=99,
-                )
-                priority_tiebreaker = func.coalesce(Item.published_at, Item.discovered_at)
-                query = query.order_by(priority_rank.asc(), desc(priority_tiebreaker), desc(Item.id))
             else:
                 query = query.order_by(desc(Item.discovered_at), desc(Item.id))
 
@@ -753,7 +737,6 @@ class Database:
         self,
         item_id: int,
         status: str | None,
-        priority: str | None,
         tags: list[str] | None,
         theme_tags: list[str] | None,
         note_append: str | None,
@@ -766,15 +749,9 @@ class Database:
             now = utc_now_iso()
             if status is not None:
                 item.status = status
-            if priority is not None:
-                item.priority = priority
 
             if item.status == ItemStatus.NEW.value:
-                if status == ItemStatus.NEW.value and priority is None:
-                    item.priority = None
                 item.reviewed_at = None
-            elif not item.priority:
-                raise ValueError("priority is required when leaving new")
             else:
                 item.reviewed_at = now
 
@@ -935,26 +912,15 @@ class Database:
 
     def list_items_for_brief(self, start_iso: str, end_iso: str) -> list[dict[str, Any]]:
         with self.session() as session:
-            priority_rank = case(
-                (Item.priority == ItemPriority.P0.value, PRIORITY_ORDER[ItemPriority.P0.value]),
-                (Item.priority == ItemPriority.P1.value, PRIORITY_ORDER[ItemPriority.P1.value]),
-                (Item.priority == ItemPriority.P2.value, PRIORITY_ORDER[ItemPriority.P2.value]),
-                (Item.priority == ItemPriority.P3.value, PRIORITY_ORDER[ItemPriority.P3.value]),
-                else_=99,
-            )
             rows = session.execute(
                 select(Item, Source.name)
                 .join(Source, Source.id == Item.source_id)
                 .where(
                     Item.discovered_at >= start_iso,
                     Item.discovered_at <= end_iso,
-                    Item.status.notin_([ItemStatus.ARCHIVED.value, ItemStatus.HIDDEN.value]),
-                    or_(
-                        Item.status == ItemStatus.STORY_IDEA.value,
-                        Item.priority.in_([ItemPriority.P0.value, ItemPriority.P1.value, ItemPriority.P2.value]),
-                    ),
+                    Item.status.in_([ItemStatus.FEATURED.value, ItemStatus.LINKABLE.value]),
                 )
-                .order_by(priority_rank.asc(), desc(Item.discovered_at), desc(Item.id))
+                .order_by(desc(Item.status == ItemStatus.FEATURED.value), desc(Item.discovered_at), desc(Item.id))
             ).all()
 
             result: list[dict[str, Any]] = []
@@ -972,7 +938,7 @@ class Database:
                 .where(
                     Item.discovered_at >= start_iso,
                     Item.discovered_at <= end_iso,
-                    Item.status.notin_([ItemStatus.ARCHIVED.value, ItemStatus.HIDDEN.value]),
+                    Item.status != ItemStatus.HIDDEN.value,
                 )
                 .order_by(desc(Item.discovered_at), desc(Item.id))
             ).all()

@@ -6,11 +6,10 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - FastAPI web/API layer with Jinja-rendered review pages
 - SQLAlchemy-backed SQLite persistence
 - Ingestion pipeline: `SourceRegistry -> Fetcher (rss/html) -> Normalizer -> Dedupe -> Persist`
-- Source coverage from `sources.yaml` (11 feed-first + CPPA + Ireland DPC + PIPC Korea custom HTML adapters)
+- Source coverage from `sources.yaml` (11 feed-first + CPPA + Ireland DPC + PIPC Korea + FPF blog custom HTML adapters)
 - Dedupe by canonical URL and normalized-title date bucket
 - Source health tracking (`healthy`, `degraded`, `manual_review_required`)
-- Review queue UI with editorial states (`new`, `triaged`, `shortlisted`, `story_idea`, `published`, `hidden`, `archived`)
-- Required priority workflow (`p0`-`p3`) when items leave `new`
+- Review queue UI with editorial states (`new`, `featured`, `linkable`, `hidden`)
 - Theme/custom tags, notes, optional AI assist (summary + angle)
 - Flexible brief generation (weekly default + custom ranges + markdown export)
 - Ops queue for source issues (`open`, `snoozed`, `resolved`) with severity + notes
@@ -70,7 +69,7 @@ Local single-user scraper + review UI for privacy/news monitoring.
 
 ## API
 - `GET /healthz`
-- `GET /api/items?status=&source=&tag=&theme_tag=&priority=&from=&to=&q=`
+- `GET /api/items?status=&source=&tag=&theme_tag=&from=&to=&q=`
 - `PATCH /api/items/{id}`
 - `POST /api/items/{id}/assist`
 - `GET /api/sources`

@@ -12,19 +12,9 @@ class SourceType(str, Enum):
 
 class ItemStatus(str, Enum):
     NEW = "new"
-    TRIAGED = "triaged"
-    SHORTLISTED = "shortlisted"
-    STORY_IDEA = "story_idea"
-    PUBLISHED = "published"
     HIDDEN = "hidden"
-    ARCHIVED = "archived"
-
-
-class ItemPriority(str, Enum):
-    P0 = "p0"
-    P1 = "p1"
-    P2 = "p2"
-    P3 = "p3"
+    FEATURED = "featured"
+    LINKABLE = "linkable"
 
 
 class RunStatus(str, Enum):

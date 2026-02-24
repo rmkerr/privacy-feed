@@ -62,6 +62,54 @@ class HTMLParserTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].url, "https://www.dataprotection.ie/en/news-media/latest-news/case-update")
 
+    def test_fpf_blog_adapter_extracts_blog_posts_and_normalizes_date(self):
+        source = SourceConfig(
+            id="fpf_blog",
+            name="Future of Privacy Forum Blog",
+            source_type=SourceType.HTML,
+            cadence="daily",
+            enabled=True,
+            urls=["https://fpf.org/blog/"],
+            parser="fpf_blog",
+            language_hint="en",
+        )
+        html = """
+        <html><body>
+          <div class="posts-list">
+            <div class="spotlight__colum--post" id="post-1">
+              <div class="spotlight__img">
+                <a href="https://fpf.org/blog/sample-privacy-post/"><img src="/img.jpg" /></a>
+              </div>
+              <div class="spotlight__body">
+                <h6 class="title"><a href="https://fpf.org/blog/sample-privacy-post/">Sample Privacy Post</a></h6>
+                <div class="spotlight__header">
+                  <div class="spotlight__data">Feb 23, 2026</div>
+                </div>
+                <div class="spotlight__text"><p>Short summary.</p></div>
+              </div>
+            </div>
+            <div class="spotlight__colum--post" id="post-2">
+              <div class="spotlight__body">
+                <h6 class="title">
+                  <a href="https://fpf.org/press-releases/not-a-blog-post/">Press Release</a>
+                </h6>
+                <div class="spotlight__header">
+                  <div class="spotlight__data">Feb 22, 2026</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </body></html>
+        """
+        adapter = get_adapter("fpf_blog")
+        items = adapter.parse_documents(source, {source.urls[0]: html})
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].title, "Sample Privacy Post")
+        self.assertEqual(items[0].url, "https://fpf.org/blog/sample-privacy-post/")
+        self.assertEqual(items[0].published_at, "2026-02-23")
+        self.assertEqual(items[0].excerpt, "Short summary.")
+        self.assertEqual(items[0].external_id, "post-1")
+
     def test_pipc_adapter_extracts_notice_ids_from_script_rows(self):
         source = SourceConfig(
             id="pipc_korea",

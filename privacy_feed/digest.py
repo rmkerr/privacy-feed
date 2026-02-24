@@ -32,7 +32,7 @@ def render_digest_markdown(rows, period: str, anchor: datetime) -> str:
         status = row["status"]
         grouped.setdefault(status, []).append(row)
 
-    order = ["new", "triaged", "shortlisted", "story_idea", "published"]
+    order = ["new", "featured", "linkable"]
     for status in order:
         entries = grouped.get(status, [])
         if not entries:
