@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from .briefs import build_daily_brief
+from .briefs import build_brief, build_daily_brief
 from .config import Settings, load_settings
 from .db import Database
 from .ingest import IngestionService
@@ -250,6 +250,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.get("/api/briefs")
+    def api_brief(
+        window: str = Query("this_week"),
+        anchor_date: str = Query(default_factory=_today_utc),
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ):
+        try:
+            return build_brief(
+                db,
+                window=window,
+                anchor_date=anchor_date,
+                start_date=start_date,
+                end_date=end_date,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.get("/inbox")
     def inbox_redirect(request: Request):
         return RedirectResponse(url=request.url_for("review_page"), status_code=status.HTTP_307_TEMPORARY_REDIRECT)
@@ -326,16 +344,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/briefs", response_class=HTMLResponse, name="briefs_page")
     def briefs_page(
         request: Request,
-        date: str = Query(default_factory=_today_utc),
+        window: str = Query("this_week"),
+        anchor_date: str = Query(default_factory=_today_utc),
+        start_date: str | None = None,
+        end_date: str | None = None,
         download: str | None = None,
     ):
         try:
-            brief = build_daily_brief(db, date_value=date)
+            brief = build_brief(
+                db,
+                window=window,
+                anchor_date=anchor_date,
+                start_date=start_date,
+                end_date=end_date,
+            )
+            error_message = None
         except ValueError as exc:
-            brief = {"date": date, "sections": [], "markdown": f"Error: {exc}\n"}
+            error_message = str(exc)
+            brief = {
+                "window": window,
+                "anchor_date": anchor_date,
+                "start_date": start_date or "",
+                "end_date": end_date or "",
+                "heading": "Privacy Brief",
+                "range_label": "Invalid date range",
+                "sections": [],
+                "markdown": f"Error: {exc}\n",
+            }
 
         if download == "1":
-            filename = f"daily-brief-{brief['date']}.md"
+            start_label = str(brief.get("start_date") or "start")
+            end_label = str(brief.get("end_date") or "end")
+            filename = f"brief-{start_label}-to-{end_label}.md"
             return Response(
                 content=str(brief["markdown"]),
                 media_type="text/markdown",
@@ -347,7 +387,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "briefs.html",
             {
                 "request": request,
-                "date_value": brief["date"],
+                "window_value": brief["window"],
+                "anchor_date_value": brief["anchor_date"],
+                "start_date_value": brief["start_date"],
+                "end_date_value": brief["end_date"],
+                "heading": brief["heading"],
+                "range_label": brief["range_label"],
+                "error_message": error_message,
+                "window_options": [
+                    {"value": "this_week", "label": "This Week (Mon-Sun)"},
+                    {"value": "day", "label": "Single Day"},
+                    {"value": "custom", "label": "Custom Range"},
+                ],
                 "sections": brief["sections"],
                 "markdown": brief["markdown"],
             },

@@ -1,10 +1,29 @@
 {% extends "base.html" %}
 {% block content %}
 <section>
-  <h2>Daily Brief</h2>
+  <h2>{{ heading }}</h2>
+  <p class="queue-empty">{{ range_label }}</p>
+  {% if error_message %}
+  <p class="inline-error">{{ error_message }}</p>
+  {% endif %}
   <form method="get" class="filters">
-    <label>Date
-      <input type="date" name="date" value="{{ date_value }}" />
+    <label>Range
+      <select name="window">
+        {% for option in window_options %}
+        <option value="{{ option['value'] }}" {% if window_value == option["value"] %}selected{% endif %}>
+          {{ option["label"] }}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Anchor Date
+      <input type="date" name="anchor_date" value="{{ anchor_date_value }}" />
+    </label>
+    <label>Start Date (custom)
+      <input type="date" name="start_date" value="{{ start_date_value }}" />
+    </label>
+    <label>End Date (custom)
+      <input type="date" name="end_date" value="{{ end_date_value }}" />
     </label>
     <button type="submit">Refresh</button>
     <button type="submit" name="download" value="1">Download Markdown</button>

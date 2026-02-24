@@ -157,6 +157,18 @@
       "language_hint": "en"
     },
     {
+      "id": "pipc_korea",
+      "name": "Personal Information Protection Commission (Korea)",
+      "source_type": "html",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://www.pipc.go.kr/eng/user/ltn/new/noticeList.do"
+      ],
+      "parser": "pipc_korea",
+      "language_hint": "en"
+    },
+    {
       "id": "ireland_dpc",
       "name": "Ireland Data Protection Commission",
       "source_type": "html",

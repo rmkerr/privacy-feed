@@ -62,6 +62,87 @@ class HTMLParserTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].url, "https://www.dataprotection.ie/en/news-media/latest-news/case-update")
 
+    def test_pipc_adapter_extracts_notice_ids_from_script_rows(self):
+        source = SourceConfig(
+            id="pipc_korea",
+            name="PIPC Korea",
+            source_type=SourceType.HTML,
+            cadence="daily",
+            enabled=True,
+            urls=["https://www.pipc.go.kr/eng/user/ltn/new/noticeList.do"],
+            parser="pipc_korea",
+            language_hint="en",
+        )
+        html = """
+        <html><body>
+          <table class="board_list">
+            <tbody>
+              <tr onclick="javascript:fn_noticeView('BBSMSTR_000000000001','2934');">
+                <td>189</td>
+                <td class="subject"><a href="javascript:void(0);">Meeting Minutes from the 3rd Plenary Meeting of 2025 and Preliminary Notice of the 4th Plenary Meeting</a></td>
+                <td>PIPC</td>
+                <td>2026.02.20</td>
+              </tr>
+              <tr>
+                <td>188</td>
+                <td class="subject"><a href="/eng/user/ltn/new/noticeDetail.do?bbsId=BBSMSTR_000000000001&nttId=2931">The PIPC Discusses AI and Data Privacy in Bilateral Meeting with UK ICO</a></td>
+                <td>PIPC</td>
+                <td>2026.02.19</td>
+              </tr>
+            </tbody>
+          </table>
+        </body></html>
+        """
+
+        adapter = get_adapter("pipc_korea")
+        items = adapter.parse_documents(source, {source.urls[0]: html})
+        self.assertEqual(len(items), 2)
+        self.assertEqual(
+            items[0].url,
+            "https://www.pipc.go.kr/eng/user/ltn/new/noticeDetail.do?bbsId=BBSMSTR_000000000001&nttId=2934",
+        )
+        self.assertEqual(items[0].published_at, "2026-02-20")
+        self.assertEqual(items[0].external_id, "nttid:2934")
+        self.assertEqual(
+            items[1].url,
+            "https://www.pipc.go.kr/eng/user/ltn/new/noticeDetail.do?bbsId=BBSMSTR_000000000001&nttId=2931",
+        )
+
+    def test_pipc_adapter_builds_synthetic_url_when_detail_link_missing(self):
+        source = SourceConfig(
+            id="pipc_korea",
+            name="PIPC Korea",
+            source_type=SourceType.HTML,
+            cadence="daily",
+            enabled=True,
+            urls=["https://www.pipc.go.kr/eng/user/ltn/new/noticeList.do"],
+            parser="pipc_korea",
+            language_hint="en",
+        )
+        html = """
+        <html><body>
+          <table>
+            <tbody>
+              <tr>
+                <td>187</td>
+                <td class="subject">Sanctions Against SK Telecom and SK Broadband for Information Security Failures</td>
+                <td>PIPC</td>
+                <td>2026.02.17</td>
+              </tr>
+            </tbody>
+          </table>
+        </body></html>
+        """
+        adapter = get_adapter("pipc_korea")
+        items = adapter.parse_documents(source, {source.urls[0]: html})
+        self.assertEqual(len(items), 1)
+        self.assertEqual(
+            items[0].url,
+            "https://www.pipc.go.kr/eng/user/ltn/new/noticeList.do?notice_no=187",
+        )
+        self.assertEqual(items[0].external_id, "notice_no:187")
+        self.assertEqual(items[0].published_at, "2026-02-17")
+
 
 if __name__ == "__main__":
     unittest.main()

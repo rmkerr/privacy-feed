@@ -6,13 +6,13 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - FastAPI web/API layer with Jinja-rendered review pages
 - SQLAlchemy-backed SQLite persistence
 - Ingestion pipeline: `SourceRegistry -> Fetcher (rss/html) -> Normalizer -> Dedupe -> Persist`
-- Source coverage from `sources.yaml` (11 feed-first + CPPA + Ireland DPC custom HTML adapters)
+- Source coverage from `sources.yaml` (11 feed-first + CPPA + Ireland DPC + PIPC Korea custom HTML adapters)
 - Dedupe by canonical URL and normalized-title date bucket
 - Source health tracking (`healthy`, `degraded`, `manual_review_required`)
 - Review queue UI with editorial states (`new`, `triaged`, `shortlisted`, `story_idea`, `published`, `hidden`, `archived`)
 - Required priority workflow (`p0`-`p3`) when items leave `new`
 - Theme/custom tags, notes, optional AI assist (summary + angle)
-- Daily brief generation (in-app + markdown export)
+- Flexible brief generation (weekly default + custom ranges + markdown export)
 - Ops queue for source issues (`open`, `snoozed`, `resolved`) with severity + notes
 - Excerpt translation hook via OpenAI API
 - LLM ranking schema/hooks scaffolded but disabled by default
@@ -63,7 +63,7 @@ Local single-user scraper + review UI for privacy/news monitoring.
 
 ## Web UI
 - Review queue: `/review` (and `/inbox` redirects here)
-- Daily briefs: `/briefs`
+- Briefs: `/briefs` (defaults to `this_week` with Monday start)
 - Ops queue: `/ops`
 - Source health: `/sources`
 - `/exports` redirects to `/briefs`
@@ -78,6 +78,7 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - `GET /api/ops/issues?state=`
 - `PATCH /api/ops/issues/{id}`
 - `POST /api/runs/manual`
+- `GET /api/briefs?window=this_week|day|custom&anchor_date=YYYY-MM-DD&start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
 - `GET /api/briefs/daily?date=YYYY-MM-DD`
 
 ## Scheduling

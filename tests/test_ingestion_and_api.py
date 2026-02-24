@@ -522,7 +522,17 @@ class IngestionAndAPITests(unittest.TestCase):
             )
             self.assertEqual(hide.status_code, 200)
 
-            today = datetime.now(timezone.utc).date().isoformat()
+            weekly_resp = client.get("/api/briefs")
+            self.assertEqual(weekly_resp.status_code, 200)
+            weekly_payload = weekly_resp.json()
+            today_date = datetime.now(timezone.utc).date()
+            week_start = today_date - timedelta(days=today_date.weekday())
+            week_end = week_start + timedelta(days=6)
+            self.assertEqual(weekly_payload["window"], "this_week")
+            self.assertEqual(weekly_payload["start_date"], week_start.isoformat())
+            self.assertEqual(weekly_payload["end_date"], week_end.isoformat())
+
+            today = today_date.isoformat()
             brief_resp = client.get(f"/api/briefs/daily?date={today}")
             self.assertEqual(brief_resp.status_code, 200)
             markdown = brief_resp.json()["markdown"]
@@ -546,7 +556,7 @@ class IngestionAndAPITests(unittest.TestCase):
 
             briefs_page = client.get("/briefs")
             self.assertEqual(briefs_page.status_code, 200)
-            self.assertIn("Daily Brief", briefs_page.text)
+            self.assertIn("Weekly Privacy Brief", briefs_page.text)
 
             ops_page = client.get("/ops")
             self.assertEqual(ops_page.status_code, 200)
