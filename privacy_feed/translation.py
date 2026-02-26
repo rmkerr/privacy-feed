@@ -155,3 +155,71 @@ class ReviewAssistant:
         except requests.RequestException:
             logger.exception("assist request error")
             return None, None
+
+
+class PageSummarizer:
+    provider_name = "openai"
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def generate_english_summary(self, title: str, page_text: str | None) -> str | None:
+        if not self.settings.openai_api_key:
+            return None
+
+        context = (page_text or "").strip()
+        if not (title or context):
+            return None
+
+        payload = {
+            "model": self.settings.page_summary_model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You summarize policy/news pages for editors. "
+                        "Write the summary in English even if source text is another language. "
+                        "Output 1 to 3 short paragraphs and nothing else."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "title": (title or "")[:400],
+                            "page_text": context[:14000],
+                        }
+                    ),
+                },
+            ],
+            "temperature": 0.2,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.settings.openai_api_key}",
+            "Content-Type": "application/json",
+        }
+
+        try:
+            response = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=40,
+            )
+            if response.status_code >= 400:
+                logger.warning("page summary request failed status=%s", response.status_code)
+                return None
+
+            data = response.json()
+            choices = data.get("choices") or []
+            if not choices:
+                return None
+
+            content = choices[0].get("message", {}).get("content", "").strip()
+            if not content:
+                return None
+
+            return content[:2500]
+        except requests.RequestException:
+            logger.exception("page summary request error")
+            return None

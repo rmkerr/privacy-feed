@@ -111,6 +111,7 @@ class Item(Base):
     llm_rank_reason: Mapped[str | None] = mapped_column(Text)
     assist_summary: Mapped[str | None] = mapped_column(Text)
     assist_angle: Mapped[str | None] = mapped_column(Text)
+    page_summary_en: Mapped[str | None] = mapped_column(Text)
     is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     primary_item_id: Mapped[int | None] = mapped_column(ForeignKey("items.id"))
     created_at: Mapped[str] = mapped_column(String, nullable=False)
@@ -253,6 +254,7 @@ class Database:
             self._add_column_if_missing(session, "items", "reviewed_at", "TEXT")
             self._add_column_if_missing(session, "items", "assist_summary", "TEXT")
             self._add_column_if_missing(session, "items", "assist_angle", "TEXT")
+            self._add_column_if_missing(session, "items", "page_summary_en", "TEXT")
             self._migrate_item_statuses(session)
             self._drop_priority_column_if_present(session)
             self._backfill_opc_canada_published_at(session)
@@ -672,6 +674,7 @@ class Database:
                         func.coalesce(Item.excerpt, "").like(term),
                         func.coalesce(Item.body_text, "").like(term),
                         func.coalesce(Item.assist_summary, "").like(term),
+                        func.coalesce(Item.page_summary_en, "").like(term),
                     )
                 )
 
@@ -779,6 +782,16 @@ class Database:
                 return None
             item.assist_summary = summary
             item.assist_angle = angle
+            item.updated_at = utc_now_iso()
+            session.flush()
+            return _model_to_dict(item)
+
+    def set_item_page_summary(self, item_id: int, summary_en: str | None) -> dict[str, Any] | None:
+        with self.session() as session:
+            item = session.get(Item, item_id)
+            if not item:
+                return None
+            item.page_summary_en = summary_en
             item.updated_at = utc_now_iso()
             session.flush()
             return _model_to_dict(item)

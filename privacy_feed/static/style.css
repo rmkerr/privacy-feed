@@ -98,6 +98,25 @@ form.filters {
   align-items: end;
 }
 
+.manual-add-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.6rem;
+  align-items: end;
+}
+
+.manual-add-form h3 {
+  margin: 0;
+  grid-column: 1 / -1;
+}
+
+.form-help {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 label {
   display: flex;
   flex-direction: column;
@@ -246,6 +265,32 @@ legend {
 .assist-block h4,
 .assist-block p {
   margin: 0 0 0.4rem;
+}
+
+.page-summary-block {
+  margin-top: 0.75rem;
+  padding: 0.7rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.page-summary-block h4 {
+  margin: 0 0 0.45rem;
+}
+
+.page-summary-block p {
+  margin: 0 0 0.6rem;
+  line-height: 1.5;
+}
+
+.page-summary-block p:last-child {
+  margin-bottom: 0;
+}
+
+.summary-loading {
+  color: var(--muted);
+  font-size: 0.9rem;
 }
 
 .inline-error {

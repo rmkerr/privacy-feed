@@ -4,19 +4,22 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import IntegrityError
 
 from .briefs import build_brief, build_daily_brief
 from .config import Settings, load_settings
 from .db import Database
 from .ingest import IngestionService
-from .models import ItemStatus, SourceIssueSeverity, SourceIssueState
-from .translation import ReviewAssistant
+from .models import ItemStatus, SourceConfig, SourceIssueSeverity, SourceIssueState, SourceType
+from .normalize import canonicalize_url, compute_dedupe_key, detect_language, normalize_title
+from .translation import PageSummarizer, ReviewAssistant
 
 
 logger = logging.getLogger(__name__)
@@ -39,6 +42,9 @@ THEME_TAXONOMY = [
     "security",
 ]
 
+MANUAL_SOURCE_ID = "manual_links"
+MANUAL_SOURCE_NAME = "Manual Links"
+
 
 class PatchItemPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -53,6 +59,17 @@ class ManualRunPayload(BaseModel):
     source_id: str | None = None
 
 
+class ManualItemPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    title: str | None = None
+    excerpt: str | None = None
+    tags: list[str] | None = None
+    theme_tags: list[str] | None = None
+    note: str | None = None
+
+
 class PatchSourceIssuePayload(BaseModel):
     state: str | None = None
     severity: str | None = None
@@ -64,12 +81,23 @@ def _today_utc() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
+def _default_manual_title(url: str) -> str:
+    parsed = urlparse(url)
+    path_segments = [segment for segment in parsed.path.split("/") if segment]
+    if path_segments:
+        candidate = path_segments[-1].replace("-", " ").replace("_", " ").strip()
+        if candidate:
+            return candidate.title()
+    return url
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     db = Database(settings.database_path)
     db.init_db()
     ingestion = IngestionService(settings, db)
     assistant = ReviewAssistant(settings)
+    page_summarizer = PageSummarizer(settings)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -167,6 +195,105 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         updated["notes"] = db.get_item_notes(item_id)
         return {"item": updated}
 
+    @app.post("/api/items/manual")
+    def api_create_manual_item(payload: ManualItemPayload):
+        raw_url = payload.url.strip()
+        parsed_url = urlparse(raw_url)
+        if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+            raise HTTPException(status_code=400, detail="url must be an absolute http(s) URL")
+
+        invalid_theme_tags = sorted({t for t in (payload.theme_tags or []) if t not in THEME_TAXONOMY})
+        if invalid_theme_tags:
+            raise HTTPException(status_code=400, detail=f"invalid theme tags: {', '.join(invalid_theme_tags)}")
+
+        canonical_url = canonicalize_url(raw_url)
+        existing = db.find_item_by_canonical_url(canonical_url)
+        if existing:
+            existing_id = int(existing["id"])
+            existing["tags"] = db.get_item_tags(existing_id)
+            existing["theme_tags"] = db.get_item_theme_tags(existing_id)
+            existing["notes"] = db.get_item_notes(existing_id)
+            return {"created": False, "duplicate": True, "item": existing}
+
+        title = (payload.title or "").strip() or _default_manual_title(canonical_url)
+        excerpt = (payload.excerpt or "").strip() or None
+        now_iso = datetime.now(timezone.utc).isoformat()
+        normalized_title = normalize_title(title)
+        dedupe_key = compute_dedupe_key(normalized_title, canonical_url, None)
+        lang = detect_language(excerpt or title, hint="en")
+
+        db.upsert_sources(
+            [
+                SourceConfig(
+                    id=MANUAL_SOURCE_ID,
+                    name=MANUAL_SOURCE_NAME,
+                    source_type=SourceType.HTML,
+                    cadence="manual",
+                    enabled=True,
+                    urls=[],
+                    parser=None,
+                    language_hint="en",
+                    respect_robots=False,
+                    metadata={"manual": True},
+                )
+            ]
+        )
+
+        item_payload = {
+            "source_id": MANUAL_SOURCE_ID,
+            "external_id": canonical_url,
+            "canonical_url": canonical_url,
+            "original_url": raw_url,
+            "title": title,
+            "normalized_title": normalized_title,
+            "published_at": None,
+            "published_date_bucket": None,
+            "discovered_at": now_iso,
+            "reviewed_at": None,
+            "lang": lang,
+            "excerpt": excerpt,
+            "excerpt_en": None,
+            "body_text": None,
+            "dedupe_key": dedupe_key,
+            "status": ItemStatus.NEW.value,
+            "translation_provider": None,
+            "llm_rank": None,
+            "llm_rank_reason": None,
+            "assist_summary": None,
+            "assist_angle": None,
+            "page_summary_en": None,
+            "is_primary": 1,
+            "primary_item_id": None,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+
+        try:
+            item_id = db.insert_item(item_payload)
+        except IntegrityError:
+            existing = db.find_item_by_canonical_url(canonical_url)
+            if not existing:
+                raise HTTPException(status_code=409, detail="duplicate item detected")
+            existing_id = int(existing["id"])
+            existing["tags"] = db.get_item_tags(existing_id)
+            existing["theme_tags"] = db.get_item_theme_tags(existing_id)
+            existing["notes"] = db.get_item_notes(existing_id)
+            return {"created": False, "duplicate": True, "item": existing}
+
+        updated = db.set_item_review(
+            item_id=item_id,
+            status=None,
+            tags=payload.tags or [],
+            theme_tags=payload.theme_tags or [],
+            note_append=payload.note,
+        )
+        if not updated:
+            raise HTTPException(status_code=500, detail="failed to create manual item")
+        updated["tags"] = db.get_item_tags(item_id)
+        updated["theme_tags"] = db.get_item_theme_tags(item_id)
+        updated["notes"] = db.get_item_notes(item_id)
+        return {"created": True, "duplicate": False, "item": updated}
+
     @app.post("/api/items/{item_id}/assist")
     def api_item_assist(item_id: int):
         item = db.get_item(item_id)
@@ -188,6 +315,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "generated": generated,
             "summary": summary,
             "angle": angle,
+            "item": updated,
+        }
+
+    @app.post("/api/items/{item_id}/page-summary")
+    def api_item_page_summary(item_id: int):
+        item = db.get_item(item_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="item not found")
+
+        summary = (item.get("page_summary_en") or "").strip() or None
+        generated = False
+        updated = None
+
+        if not summary:
+            summary = page_summarizer.generate_english_summary(
+                title=item.get("title") or "",
+                page_text=item.get("body_text") or item.get("excerpt"),
+            )
+            if summary:
+                generated = True
+                updated = db.set_item_page_summary(item_id=item_id, summary_en=summary)
+                if updated:
+                    summary = (updated.get("page_summary_en") or "").strip() or summary
+
+        return {
+            "available": bool(settings.openai_api_key),
+            "generated": generated,
+            "summary": summary,
             "item": updated,
         }
 

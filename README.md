@@ -10,6 +10,7 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - Dedupe by canonical URL and normalized-title date bucket
 - Source health tracking (`healthy`, `degraded`, `manual_review_required`)
 - Review queue UI with editorial states (`new`, `featured`, `linkable`, `hidden`)
+- Manual link capture from the review page (drop in URLs you find and queue them for triage)
 - Theme/custom tags, notes, optional AI assist (summary + angle)
 - Flexible brief generation (weekly default + custom ranges + markdown export)
 - Ops queue for source issues (`open`, `snoozed`, `resolved`) with severity + notes
@@ -71,6 +72,7 @@ Local single-user scraper + review UI for privacy/news monitoring.
 - `GET /healthz`
 - `GET /api/items?status=&source=&tag=&theme_tag=&from=&to=&q=`
 - `PATCH /api/items/{id}`
+- `POST /api/items/manual`
 - `POST /api/items/{id}/assist`
 - `GET /api/sources`
 - `GET /api/sources/health`

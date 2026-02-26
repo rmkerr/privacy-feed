@@ -6,7 +6,7 @@ from pathlib import Path
 
 from privacy_feed.config import load_settings
 from privacy_feed.db import Database
-from privacy_feed.translation import ExcerptTranslator, ReviewAssistant
+from privacy_feed.translation import ExcerptTranslator, PageSummarizer, ReviewAssistant
 
 
 class TranslationTests(unittest.TestCase):
@@ -56,6 +56,16 @@ class TranslationTests(unittest.TestCase):
             summary, angle = assistant.generate("Title", "Excerpt", None)
             self.assertIsNone(summary)
             self.assertIsNone(angle)
+
+    def test_page_summary_skips_without_api_key(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db_path = root / "data.db"
+            (root / ".env").write_text(f"PRIVACY_FEED_DB_PATH={db_path}\nOPENAI_API_KEY=\n", encoding="utf-8")
+            settings = load_settings(root)
+            summarizer = PageSummarizer(settings)
+            summary = summarizer.generate_english_summary("Title", "Texte en francais")
+            self.assertIsNone(summary)
 
 
 if __name__ == "__main__":

@@ -139,6 +139,7 @@
       "source_type": "rss",
       "cadence": "daily",
       "enabled": true,
+      "respect_robots": false,
       "urls": [
         "https://dl.acm.org/action/showFeed?type=etoc&feed=rss&jc=tops"
       ],

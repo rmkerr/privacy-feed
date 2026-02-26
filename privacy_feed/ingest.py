@@ -290,6 +290,7 @@ class IngestionService:
             "llm_rank_reason": ranking.reason,
             "assist_summary": None,
             "assist_angle": None,
+            "page_summary_en": None,
             "is_primary": 1,
             "primary_item_id": None,
             "created_at": discovered_iso,

@@ -483,6 +483,61 @@ class IngestionAndAPITests(unittest.TestCase):
             after = client.get("/api/items?status=new").json()["count"]
             self.assertEqual(after, before - 1)
 
+    def test_manual_item_endpoint_creates_and_dedupes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            _, service, client = self._build_env(root)
+            service.fetcher = FakeFetcher()
+            service.run(trigger="test")
+
+            create_resp = client.post(
+                "/api/items/manual",
+                json={
+                    "url": "https://news.example.org/privacy/update?utm_source=social",
+                    "title": "Manual Privacy Update",
+                    "tags": ["newsletter", "curated"],
+                    "theme_tags": ["policy"],
+                    "note": "Potential mention in next issue.",
+                },
+            )
+            self.assertEqual(create_resp.status_code, 200)
+            create_payload = create_resp.json()
+            self.assertTrue(create_payload["created"])
+            self.assertFalse(create_payload["duplicate"])
+            self.assertEqual(create_payload["item"]["source_id"], "manual_links")
+            self.assertEqual(create_payload["item"]["title"], "Manual Privacy Update")
+            self.assertEqual(create_payload["item"]["status"], "new")
+            self.assertEqual(create_payload["item"]["theme_tags"], ["policy"])
+            self.assertEqual(create_payload["item"]["tags"], ["curated", "newsletter"])
+            self.assertEqual(create_payload["item"]["notes"][0]["note"], "Potential mention in next issue.")
+
+            review_page = client.get(f"/review?item_id={create_payload['item']['id']}")
+            self.assertEqual(review_page.status_code, 200)
+            self.assertIn("Manual Privacy Update", review_page.text)
+
+            duplicate_resp = client.post(
+                "/api/items/manual",
+                json={
+                    "url": "https://news.example.org/privacy/update?utm_medium=email",
+                },
+            )
+            self.assertEqual(duplicate_resp.status_code, 200)
+            duplicate_payload = duplicate_resp.json()
+            self.assertFalse(duplicate_payload["created"])
+            self.assertTrue(duplicate_payload["duplicate"])
+            self.assertEqual(duplicate_payload["item"]["id"], create_payload["item"]["id"])
+
+    def test_manual_item_endpoint_rejects_invalid_url(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            _, _, client = self._build_env(root)
+
+            response = client.post(
+                "/api/items/manual",
+                json={"url": "not-a-url"},
+            )
+            self.assertEqual(response.status_code, 400)
+
     def test_review_queue_limits_items_to_last_30_days(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -574,6 +629,12 @@ class IngestionAndAPITests(unittest.TestCase):
             self.assertEqual(assist_resp.status_code, 200)
             self.assertFalse(assist_resp.json()["available"])
             self.assertFalse(assist_resp.json()["generated"])
+
+            page_summary_resp = client.post(f"/api/items/{first_item_id}/page-summary")
+            self.assertEqual(page_summary_resp.status_code, 200)
+            self.assertFalse(page_summary_resp.json()["available"])
+            self.assertFalse(page_summary_resp.json()["generated"])
+            self.assertIsNone(page_summary_resp.json()["summary"])
 
     def test_ui_pages_render(self):
         with tempfile.TemporaryDirectory() as tmpdir:

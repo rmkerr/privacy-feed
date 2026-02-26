@@ -12,6 +12,26 @@
 </section>
 
 <section>
+  <form class="manual-add-form" data-manual-add-form>
+    <h3>Add Link Manually</h3>
+    <p class="form-help">Paste a URL from anywhere on the web to include it in your next issue workflow.</p>
+    <label>URL
+      <input type="url" name="url" placeholder="https://example.com/article" required />
+    </label>
+    <label>Title (optional)
+      <input type="text" name="title" placeholder="Auto-derived if blank" />
+    </label>
+    <label>Quick note (optional)
+      <textarea name="note" rows="2" placeholder="Why this might be worth including"></textarea>
+    </label>
+    <div class="button-row">
+      <button type="submit">Add To Queue</button>
+    </div>
+    <p class="inline-error" data-manual-add-error hidden></p>
+  </form>
+</section>
+
+<section>
   <form method="get" class="filters">
     <label>Source
       <select name="source">
@@ -119,6 +139,19 @@
       {% if selected_item.excerpt or selected_item.excerpt_en %}
       <h4>Excerpt</h4>
       <p>{{ selected_item.excerpt_en or selected_item.excerpt }}</p>
+      <div class="page-summary-block" data-page-summary-block {% if not selected_item.page_summary_en %}hidden{% endif %}>
+        <h4>Page Summary (English)</h4>
+        <p class="summary-loading" data-page-summary-loading hidden>Generating summary...</p>
+        <div data-page-summary-content>
+          {% if selected_item.page_summary_en %}
+            {% for paragraph in selected_item.page_summary_en.split('\n\n') %}
+              {% if paragraph|trim %}
+              <p>{{ paragraph|trim }}</p>
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+        </div>
+      </div>
       {% endif %}
 
       <h4>Recent Notes</h4>
@@ -140,6 +173,75 @@
 <script>
 (() => {
   const root = document.querySelector("[data-review-root]");
+  const manualAddForm = document.querySelector("[data-manual-add-form]");
+  const bindManualAdd = () => {
+    if (!manualAddForm) {
+      return;
+    }
+    const errorEl = manualAddForm.querySelector("[data-manual-add-error]");
+    const urlInput = manualAddForm.querySelector('input[name="url"]');
+    const titleInput = manualAddForm.querySelector('input[name="title"]');
+    const noteInput = manualAddForm.querySelector('textarea[name="note"]');
+
+    const setManualError = (message) => {
+      if (!errorEl) {
+        return;
+      }
+      if (!message) {
+        errorEl.hidden = true;
+        errorEl.textContent = "";
+        return;
+      }
+      errorEl.hidden = false;
+      errorEl.textContent = message;
+    };
+
+    manualAddForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const url = (urlInput?.value || "").trim();
+      if (!url) {
+        setManualError("URL is required.");
+        return;
+      }
+
+      setManualError("");
+      const submitButton = manualAddForm.querySelector('button[type="submit"]');
+      if (submitButton) {
+        submitButton.disabled = true;
+      }
+
+      try {
+        const response = await fetch("/api/items/manual", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            title: (titleInput?.value || "").trim() || null,
+            note: (noteInput?.value || "").trim() || null,
+          }),
+        });
+        if (!response.ok) {
+          const details = await response.json().catch(() => ({}));
+          const message = details?.detail || "Could not add link.";
+          throw new Error(message);
+        }
+        const payload = await response.json();
+        const createdId = Number.parseInt(String(payload?.item?.id || ""), 10);
+        if (!Number.isFinite(createdId) || createdId <= 0) {
+          throw new Error("Link was saved, but no queue item ID was returned.");
+        }
+        window.location.href = `/review?item_id=${createdId}`;
+      } catch (error) {
+        setManualError(error instanceof Error ? error.message : "Could not add link.");
+      } finally {
+        if (submitButton) {
+          submitButton.disabled = false;
+        }
+      }
+    });
+  };
+
+  bindManualAdd();
   if (!root) {
     return;
   }
@@ -152,6 +254,9 @@
   const hideNextButton = root.querySelector("[data-hide-next-btn]");
   const errorEl = root.querySelector("[data-review-error]");
   const notesList = root.querySelector("[data-notes-list]");
+  const pageSummaryBlock = root.querySelector("[data-page-summary-block]");
+  const pageSummaryLoading = root.querySelector("[data-page-summary-loading]");
+  const pageSummaryContent = root.querySelector("[data-page-summary-content]");
 
   if (!form || !current || !queueList) {
     return;
@@ -260,6 +365,66 @@
 
   const getThemeTags = () => {
     return Array.from(form.querySelectorAll("[data-theme-checkbox]:checked")).map((box) => box.value);
+  };
+
+  const renderPageSummary = (summaryText) => {
+    if (!pageSummaryContent) {
+      return;
+    }
+    pageSummaryContent.textContent = "";
+    const text = String(summaryText || "").trim();
+    if (!text) {
+      return;
+    }
+    const paragraphs = text.split(/\n\s*\n/).map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+    if (!paragraphs.length) {
+      const fallback = document.createElement("p");
+      fallback.textContent = text;
+      pageSummaryContent.append(fallback);
+      return;
+    }
+    for (const paragraph of paragraphs) {
+      const p = document.createElement("p");
+      p.textContent = paragraph;
+      pageSummaryContent.append(p);
+    }
+  };
+
+  const loadPageSummary = async () => {
+    if (!pageSummaryBlock || !pageSummaryContent) {
+      return;
+    }
+
+    if (pageSummaryLoading) {
+      pageSummaryLoading.hidden = false;
+    }
+    pageSummaryBlock.hidden = false;
+
+    try {
+      const itemId = getCurrentId();
+      const response = await fetch(`/api/items/${itemId}/page-summary`, { method: "POST" });
+      if (!response.ok) {
+        throw new Error("Summary request failed.");
+      }
+      const payload = await response.json();
+      const summary = String(payload?.summary || "").trim();
+      if (!summary) {
+        if (!pageSummaryContent.textContent.trim()) {
+          pageSummaryBlock.hidden = true;
+        }
+        return;
+      }
+      renderPageSummary(summary);
+      pageSummaryBlock.hidden = false;
+    } catch (_error) {
+      if (!pageSummaryContent.textContent.trim()) {
+        pageSummaryBlock.hidden = true;
+      }
+    } finally {
+      if (pageSummaryLoading) {
+        pageSummaryLoading.hidden = true;
+      }
+    }
   };
 
   const submitReview = async (mode) => {
@@ -405,6 +570,8 @@
       void hideAndNext();
     });
   }
+
+  void loadPageSummary();
 
   document.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {

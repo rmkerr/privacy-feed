@@ -22,6 +22,7 @@ def _settings(respect_robots_default: bool = False) -> Settings:
         translation_enabled=False,
         translation_model="gpt-4o-mini",
         assist_model="gpt-4o-mini",
+        page_summary_model="gpt-5.2",
         openai_api_key=None,
         llm_ranking_enabled=False,
         max_retries=1,
