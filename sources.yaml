@@ -146,6 +146,39 @@
       "language_hint": "en"
     },
     {
+      "id": "cryptography_engineering",
+      "name": "Cryptography Engineering Blog",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://blog.cryptographyengineering.com/feed/"
+      ],
+      "language_hint": "en"
+    },
+    {
+      "id": "decoded_legal",
+      "name": "Decoded Legal Blog",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://decoded.legal/blog/index.xml"
+      ],
+      "language_hint": "en"
+    },
+    {
+      "id": "neilzone",
+      "name": "Neilzone Blog",
+      "source_type": "rss",
+      "cadence": "daily",
+      "enabled": true,
+      "urls": [
+        "https://neilzone.co.uk/index.xml"
+      ],
+      "language_hint": "en"
+    },
+    {
       "id": "cppa",
       "name": "California Privacy Protection Agency",
       "source_type": "html",

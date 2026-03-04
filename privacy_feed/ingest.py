@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,30 @@ from .translation import ExcerptTranslator
 logger = logging.getLogger(__name__)
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
+_TITLE_STOPWORDS = {
+    "about",
+    "after",
+    "against",
+    "also",
+    "among",
+    "announces",
+    "from",
+    "here",
+    "into",
+    "issue",
+    "issues",
+    "over",
+    "policy",
+    "press",
+    "release",
+    "statement",
+    "that",
+    "their",
+    "this",
+    "today",
+    "under",
+    "with",
+}
 
 
 @dataclass(slots=True)
@@ -258,6 +283,13 @@ class IngestionService:
         body_text = candidate.body_text
         if not body_text and self._should_fetch_article_body(source, candidate):
             body_text = self.fetcher.fetch_article_body(source, candidate.url)
+            if body_text and self._should_discard_body_text(candidate.title, excerpt, body_text):
+                logger.info(
+                    "article_body_discarded source=%s url=%s reason=title_mismatch",
+                    source.id,
+                    candidate.url,
+                )
+                body_text = None
 
         lang = detect_language(excerpt or body_text or candidate.title, hint=candidate.lang_hint or source.language_hint)
 
@@ -363,6 +395,42 @@ class IngestionService:
                 return None
             return parsed if parsed >= 0 else None
         return None
+
+    @staticmethod
+    def _title_keywords(title: str | None) -> list[str]:
+        if not title:
+            return []
+        keywords: list[str] = []
+        for token in re.findall(r"[a-z0-9]{4,}", title.lower()):
+            if token in _TITLE_STOPWORDS:
+                continue
+            if token in keywords:
+                continue
+            keywords.append(token)
+        return keywords
+
+    @classmethod
+    def _title_overlap_count(cls, title: str | None, text: str | None) -> int:
+        if not title or not text:
+            return 0
+        keywords = cls._title_keywords(title)
+        if not keywords:
+            return 0
+        lowered = text.lower()
+        return sum(1 for keyword in keywords if keyword in lowered)
+
+    @classmethod
+    def _should_discard_body_text(cls, title: str, excerpt: str | None, body_text: str) -> bool:
+        keywords = cls._title_keywords(title)
+        if len(keywords) < 3:
+            return False
+
+        body_overlap = cls._title_overlap_count(title, body_text)
+        if body_overlap > 0:
+            return False
+
+        excerpt_overlap = cls._title_overlap_count(title, excerpt)
+        return excerpt_overlap > 0
 
     @staticmethod
     def _parse_bool(value: object, default: bool = False) -> bool:

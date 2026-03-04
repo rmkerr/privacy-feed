@@ -165,6 +165,37 @@ class IngestionAndAPITests(unittest.TestCase):
 
             self.assertEqual(fetcher.article_body_calls, 1)
 
+    def test_discards_body_text_when_title_mismatch_but_excerpt_matches(self):
+        class MismatchBodyFetcher(FakeFetcher):
+            def fetch_feed_candidates(self, source):
+                return [
+                    CandidateItem(
+                        source_id=source.id,
+                        title="FTC Issues COPPA Policy Statement to Protect Children Online",
+                        url="https://example.org/coppa-policy-statement",
+                        published_at="2026-02-25T12:00:00+00:00",
+                        excerpt="Policy statement announces COPPA enforcement approach for age verification technologies.",
+                        external_id="coppa-1",
+                        lang_hint="en",
+                    )
+                ]
+
+            def fetch_article_body(self, source, url):
+                return (
+                    "Competition Matters How Loyalty Discounts Between Firms Harm Competition "
+                    "When There Are Network Effects: FTC v. Surescripts"
+                )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            db, service, _ = self._build_env(root)
+            service.fetcher = MismatchBodyFetcher()
+            service.run(trigger="test", source_id="rss_one")
+
+            rows = db.query_items(status="new", source="rss_one")
+            self.assertEqual(len(rows), 1)
+            self.assertIsNone(rows[0]["body_text"])
+
     def test_metadata_can_limit_ingestion_to_recent_items(self):
         class AgeGateFetcher(FakeFetcher):
             def fetch_feed_candidates(self, source):

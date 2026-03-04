@@ -25,6 +25,10 @@
     <label>End Date (custom)
       <input type="date" name="end_date" value="{{ end_date_value }}" />
     </label>
+    <label class="checkbox-label">
+      <input type="checkbox" name="include_ai" value="1" {% if include_ai_value %}checked{% endif %} />
+      Include AI summaries
+    </label>
     <button type="submit">Refresh</button>
     <button type="submit" name="download" value="1">Download Markdown</button>
   </form>
@@ -39,7 +43,19 @@
       <p>{{ section["items"]|length }} item(s)</p>
       <ul>
         {% for item in section["items"][:5] %}
-        <li><a href="{{ item.canonical_url }}" target="_blank" rel="noreferrer">{{ item.title }}</a></li>
+        <li>
+          <a href="{{ item.canonical_url }}" target="_blank" rel="noreferrer">{{ item.title }}</a>
+          {% if item.notes %}
+          <ul class="brief-note-list">
+            {% for note in item.notes %}
+            <li>{{ note.note }}</li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          {% if include_ai_value and (item.assist_summary or item.page_summary_en) %}
+          <p class="brief-ai-text"><strong>AI Summary:</strong> {{ item.assist_summary or item.page_summary_en }}</p>
+          {% endif %}
+        </li>
         {% else %}
         <li>No items.</li>
         {% endfor %}

@@ -350,6 +350,22 @@ th {
   padding-left: 1rem;
 }
 
+.brief-note-list {
+  margin: 0.3rem 0 0.2rem;
+  padding-left: 1rem;
+  color: var(--muted);
+}
+
+.brief-note-list li {
+  margin-bottom: 0.2rem;
+}
+
+.brief-ai-text {
+  margin: 0.3rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 .body-text {
   white-space: pre-wrap;
   background: #f8f9f5;

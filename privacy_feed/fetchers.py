@@ -224,17 +224,47 @@ class HTTPFetcher:
             return None
 
         soup = BeautifulSoup(html, "html.parser")
-        # Prefer semantically rich containers where available.
-        for selector in ["article", "main", ".content", ".entry-content", ".post-content"]:
-            node = soup.select_one(selector)
-            if node:
+        # Prefer content-centric containers, and score all matches instead of
+        # taking the first hit. Some publishers include unrelated teaser
+        # <article> blocks before the primary content.
+        selectors = [
+            "main",
+            "[role='main']",
+            "#main-content",
+            ".main-content",
+            ".node__content",
+            ".field--name-body",
+            ".layout-content",
+            ".content",
+            ".entry-content",
+            ".post-content",
+            "article",
+        ]
+        candidates: list[str] = []
+        seen_nodes: set[int] = set()
+        for selector in selectors:
+            for node in soup.select(selector):
+                node_id = id(node)
+                if node_id in seen_nodes:
+                    continue
+                seen_nodes.add(node_id)
                 text = " ".join(piece.strip() for piece in node.get_text(" ").split())
-                if len(text) > 80:
-                    return text[:6000]
+                if len(text) >= 120:
+                    candidates.append(text)
+
+        if candidates:
+            best = max(candidates, key=self._body_quality_score)
+            return best[:6000]
 
         paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
         body = " ".join(part for part in paragraphs if part)
         return body[:6000] if body else None
+
+    @staticmethod
+    def _body_quality_score(text: str) -> int:
+        sentence_like = text.count(".") + text.count("!") + text.count("?")
+        words = len(text.split())
+        return len(text) + min(sentence_like, 120) * 30 + min(words, 2500)
 
 
 

@@ -81,6 +81,12 @@ def _today_utc() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
+def _query_flag(value: str | None) -> bool:
+    if value is None:
+        return False
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _default_manual_title(url: str) -> str:
     parsed = urlparse(url)
     path_segments = [segment for segment in parsed.path.split("/") if segment]
@@ -390,9 +396,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/briefs/daily")
-    def api_daily_brief(date: str = Query(default_factory=_today_utc)):
+    def api_daily_brief(date: str = Query(default_factory=_today_utc), include_ai: str | None = None):
         try:
-            return build_daily_brief(db, date_value=date)
+            return build_daily_brief(
+                db,
+                date_value=date,
+                include_ai_summaries=_query_flag(include_ai),
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -402,6 +412,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         anchor_date: str = Query(default_factory=_today_utc),
         start_date: str | None = None,
         end_date: str | None = None,
+        include_ai: str | None = None,
     ):
         try:
             return build_brief(
@@ -410,6 +421,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 anchor_date=anchor_date,
                 start_date=start_date,
                 end_date=end_date,
+                include_ai_summaries=_query_flag(include_ai),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -485,8 +497,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         anchor_date: str = Query(default_factory=_today_utc),
         start_date: str | None = None,
         end_date: str | None = None,
+        include_ai: str | None = None,
         download: str | None = None,
     ):
+        include_ai_value = _query_flag(include_ai)
         try:
             brief = build_brief(
                 db,
@@ -494,6 +508,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 anchor_date=anchor_date,
                 start_date=start_date,
                 end_date=end_date,
+                include_ai_summaries=include_ai_value,
             )
             error_message = None
         except ValueError as exc:
@@ -536,6 +551,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     {"value": "day", "label": "Single Day"},
                     {"value": "custom", "label": "Custom Range"},
                 ],
+                "include_ai_value": include_ai_value,
                 "sections": brief["sections"],
                 "markdown": brief["markdown"],
             },

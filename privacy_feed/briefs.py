@@ -94,6 +94,7 @@ def build_brief(
     anchor_date: str,
     start_date: str | None = None,
     end_date: str | None = None,
+    include_ai_summaries: bool = False,
 ) -> dict[str, object]:
     context = resolve_brief_window(
         window=window,
@@ -111,6 +112,7 @@ def build_brief(
     }
 
     for row in rows:
+        row["notes"] = db.get_item_notes(int(row["id"]))
         if row["status"] == ItemStatus.FEATURED.value:
             sections["featured"]["items"].append(row)
         elif row["status"] == ItemStatus.LINKABLE.value:
@@ -136,14 +138,24 @@ def build_brief(
             published = (item.get("published_at") or item.get("discovered_at") or "")[:10]
             url = item.get("canonical_url") or item.get("original_url") or ""
             markdown_lines.append(f"- [{title}]({url}) - {source_name} ({published})")
-            if item.get("assist_angle"):
-                markdown_lines.append(f"  - Angle: {item['assist_angle'][:200]}")
-            elif item.get("assist_summary"):
-                markdown_lines.append(f"  - Summary: {item['assist_summary'][:220]}")
-            elif item.get("excerpt_en"):
-                markdown_lines.append(f"  - Excerpt: {item['excerpt_en'][:220]}")
-            elif item.get("excerpt"):
-                markdown_lines.append(f"  - Excerpt: {item['excerpt'][:220]}")
+            notes = item.get("notes") or []
+            if notes:
+                for note in notes:
+                    note_text = str(note.get("note") or "").replace("\n", " ").strip()
+                    note_created = str(note.get("created_at") or "")[:10]
+                    if note_text:
+                        if note_created:
+                            markdown_lines.append(f"  - Note ({note_created}): {note_text[:260]}")
+                        else:
+                            markdown_lines.append(f"  - Note: {note_text[:260]}")
+
+            if include_ai_summaries:
+                ai_summary = (
+                    (item.get("assist_summary") or "").strip()
+                    or (item.get("page_summary_en") or "").strip()
+                )
+                if ai_summary:
+                    markdown_lines.append(f"  - AI Summary: {ai_summary[:260]}")
         markdown_lines.append("")
 
     if len(markdown_lines) <= 4:
@@ -163,7 +175,16 @@ def build_brief(
     }
 
 
-def build_daily_brief(db: Database, date_value: str) -> dict[str, object]:
-    brief = build_brief(db, window="day", anchor_date=date_value)
+def build_daily_brief(
+    db: Database,
+    date_value: str,
+    include_ai_summaries: bool = False,
+) -> dict[str, object]:
+    brief = build_brief(
+        db,
+        window="day",
+        anchor_date=date_value,
+        include_ai_summaries=include_ai_summaries,
+    )
     brief["date"] = brief["start_date"]
     return brief

@@ -148,5 +148,27 @@ class FeedParsingTests(unittest.TestCase):
         self.assertEqual(candidates[0].url, "https://example.org/news/item-one")
 
 
+class ArticleBodyExtractionTests(unittest.TestCase):
+    def test_fetch_article_body_prefers_richer_main_content_over_first_article(self):
+        html = """<html><body>
+        <article>
+          <p>Competition Matters: How Loyalty Discounts Between Firms Harm Competition with network effects and related commentary.</p>
+        </article>
+        <main>
+          <h1>FTC Issues COPPA Policy Statement</h1>
+          <p>The Federal Trade Commission announced a COPPA policy statement focused on age verification technologies to protect children online.</p>
+          <p>The statement explains an enforcement approach for operators using personal information only to determine a user's age.</p>
+        </main>
+        </body></html>"""
+        fetcher = HTTPFetcher(_settings())
+        fetcher.fetch_text = MagicMock(return_value=html)
+
+        body = fetcher.fetch_article_body(_source(), "https://example.org/post/1")
+
+        self.assertIsNotNone(body)
+        self.assertIn("FTC Issues COPPA Policy Statement", body)
+        self.assertNotIn("Competition Matters:", body)
+
+
 if __name__ == "__main__":
     unittest.main()
